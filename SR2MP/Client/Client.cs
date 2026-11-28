@@ -160,6 +160,8 @@ public sealed class SR2MPClient
 
             packetManager.RegisterHandlers(Main.Core);
 
+            PlayerInventoryManager.ResetClient();
+
             isConnected = true;
             connectionAcknowledged = false;
 

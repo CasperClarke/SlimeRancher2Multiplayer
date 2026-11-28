@@ -116,6 +116,8 @@ internal enum PacketType : byte
     InitialBlueprints = 125,      // Server -> Client                             Low (depends on join)                 Unlocked gadget blueprints on join
     ShopPurchase = 126,           // Both Ways                                    Low (manual)                          On a shop item being bought (limited stock)
     InitialShopPurchases = 127,   // Server -> Client                             Low (depends on join)                 Shop items bought since the last restock, on join
+    PlayerInventory = 128,        // Client -> Server                             Low (on vacpack change, max every 2s) A client's vacpack contents, stored by the host
+    InitialPlayerInventory = 129, // Server -> Client                             Low (depends on join)                 The vacpack the host stored for a joining client
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
     ReservedCompression = 255     // Both Ways                                    Very High                             For packet compression

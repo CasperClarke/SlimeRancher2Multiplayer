@@ -176,6 +176,9 @@ internal partial class NetworkPlayer : MonoBehaviour
 
         transformTimer -= UnityEngine.Time.unscaledDeltaTime;
 
+        if (IsLocal)
+            PlayerInventoryManager.Tick();
+
         if (!IsLocal)
         {
             var timer = Mathf.InverseLerp(interpolationStart, interpolationEnd, UnityEngine.Time.unscaledTime);

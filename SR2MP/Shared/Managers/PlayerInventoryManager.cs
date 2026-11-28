@@ -1,0 +1,343 @@
+using System.Collections;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using MelonLoader.Utils;
+using Il2CppMonomiPark.SlimeRancher.Player;
+using SR2MP.Packets.Player;
+using Unity.Mathematics;
+
+namespace SR2MP.Shared.Managers;
+
+/// <summary>
+/// Keeps each joining player's vacpack on the host, per host save, so it no longer depends
+/// on which save file they joined with.
+///
+/// Clients send their vacpack to the host whenever it changes (at most every <see cref="SendInterval"/> seconds).
+/// The host writes it to UserData/SR2MP/Inventories/&lt;host save&gt;/&lt;player id&gt;.json and sends it back when
+/// that player joins again. Clients only start sending after the host's copy has been applied,
+/// so the save they joined with can never overwrite it.
+/// </summary>
+internal static class PlayerInventoryManager
+{
+    private const float SendInterval = 2f;
+
+    // Give the rest of the join sync (vacpack upgrades in particular) time to apply first.
+    private const float ApplyDelay = 1.5f;
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    // Client state
+    private static bool restored;
+    private static string? lastSentSignature;
+    private static float nextSendTime;
+
+    // Host state: save -> player id -> slots
+    private static readonly Dictionary<string, Dictionary<string, List<InventorySlot>>> Stored = new();
+
+    private static Dictionary<string, IdentifiableType>? typesByReferenceId;
+
+    #region Client
+
+    /// <summary>Called when connecting, so nothing is sent until the host's copy has arrived.</summary>
+    internal static void ResetClient()
+    {
+        restored = false;
+        lastSentSignature = null;
+        nextSendTime = 0f;
+    }
+
+    /// <summary>Called every frame by the local player.</summary>
+    internal static void Tick()
+    {
+        if (Main.Server.IsRunning)
+            return;
+
+        if (!Main.Client.IsJoined)
+        {
+            restored = false;
+            lastSentSignature = null;
+            return;
+        }
+
+        if (!restored || UnityEngine.Time.unscaledTime < nextSendTime)
+            return;
+
+        nextSendTime = UnityEngine.Time.unscaledTime + SendInterval;
+
+        try
+        {
+            var slots = ReadLocalSlots();
+            if (slots == null)
+                return;
+
+            var signature = Signature(slots);
+            if (signature == lastSentSignature)
+                return;
+
+            lastSentSignature = signature;
+            Main.SendToAllOrServer(new PlayerInventoryPacket { Slots = slots });
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogDebug($"Failed to send vacpack contents: {ex.Message}");
+        }
+    }
+
+    internal static void ApplyInitial(InitialPlayerInventoryPacket packet)
+        => StartCoroutine(ApplyInitialDelayed(packet));
+
+    private static IEnumerator ApplyInitialDelayed(InitialPlayerInventoryPacket packet)
+    {
+        var applyAt = UnityEngine.Time.unscaledTime + ApplyDelay;
+        while (UnityEngine.Time.unscaledTime < applyAt)
+            yield return null;
+
+        try
+        {
+            if (packet.HasData)
+            {
+                ApplyLocalSlots(packet.Slots);
+                SrLogger.LogMessage("Restored your vacpack from the host.");
+            }
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Failed to restore vacpack from the host: {ex.Message}");
+        }
+        finally
+        {
+            restored = true;
+            lastSentSignature = null;
+            nextSendTime = 0f;
+        }
+    }
+
+    private static AmmoSlotManager? LocalAmmo =>
+        SceneContext.Instance && SceneContext.Instance.PlayerState ? SceneContext.Instance.PlayerState.Ammo : null;
+
+    private static List<InventorySlot>? ReadLocalSlots()
+    {
+        var slots = LocalAmmo?._ammoModel?.Slots;
+        if (slots == null)
+            return null;
+
+        var result = new List<InventorySlot>(slots.Count);
+
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var slot = slots[i];
+            var empty = slot == null || slot._count <= 0 || !slot._id;
+
+            if (empty)
+            {
+                result.Add(new InventorySlot());
+                continue;
+            }
+
+            var emotions = slot!.Emotions;
+            result.Add(new InventorySlot
+            {
+                ItemId = slot._id.ReferenceId ?? string.Empty,
+                Count = slot._count,
+                Radiant = slot.Radiant,
+                Emotions = new[] { emotions.x, emotions.y, emotions.z, emotions.w }
+            });
+        }
+
+        return result;
+    }
+
+    private static void ApplyLocalSlots(List<InventorySlot> stored)
+    {
+        var ammo = LocalAmmo;
+        var model = ammo?._ammoModel;
+        var slots = model?.Slots;
+        if (slots == null)
+            return;
+
+        HandlingPacket = true;
+
+        try
+        {
+            for (var i = 0; i < slots.Count; i++)
+            {
+                var slot = slots[i];
+                if (slot == null)
+                    continue;
+
+                var data = i < stored.Count ? stored[i] : null;
+                var type = data != null && data.Count > 0 ? FindType(data.ItemId) : null;
+
+                if (type == null)
+                {
+                    slot._id = null;
+                    slot._count = 0;
+                    slot.Radiant = false;
+                }
+                else
+                {
+                    slot._id = type;
+                    slot._count = data!.Count;
+                    slot.Radiant = data.Radiant;
+
+                    var e = data.Emotions ?? Array.Empty<float>();
+                    slot.Emotions = new float4(
+                        e.Length > 0 ? e[0] : 0f,
+                        e.Length > 1 ? e[1] : 0f,
+                        e.Length > 2 ? e[2] : 0f,
+                        e.Length > 3 ? e[3] : 0f);
+                }
+
+                try { model!.OnOnAmmoChanged(slot); }
+                catch { /* only refreshes the HUD */ }
+            }
+        }
+        finally
+        {
+            HandlingPacket = false;
+        }
+    }
+
+    private static IdentifiableType? FindType(string referenceId)
+    {
+        if (string.IsNullOrEmpty(referenceId))
+            return null;
+
+        if (typesByReferenceId == null || !typesByReferenceId.TryGetValue(referenceId, out var cached) || !cached)
+        {
+            typesByReferenceId = new Dictionary<string, IdentifiableType>();
+            foreach (var type in ActorManager.ActorTypes.Values)
+            {
+                if (type && !string.IsNullOrEmpty(type.ReferenceId))
+                    typesByReferenceId[type.ReferenceId] = type;
+            }
+        }
+
+        if (typesByReferenceId.TryGetValue(referenceId, out var found))
+            return found;
+
+        SrLogger.LogWarning($"Unknown vacpack item '{referenceId}', leaving that slot empty.");
+        return null;
+    }
+
+    private static string Signature(List<InventorySlot> slots)
+    {
+        var builder = new StringBuilder();
+        foreach (var slot in slots)
+        {
+            builder.Append(slot.ItemId).Append(':').Append(slot.Count).Append(':').Append(slot.Radiant ? 1 : 0);
+            foreach (var emotion in slot.Emotions)
+                builder.Append(':').Append(MathF.Round(emotion, 2));
+            builder.Append('|');
+        }
+
+        return builder.ToString();
+    }
+
+    #endregion
+
+    #region Host
+
+    /// <summary>Sends a joining player the vacpack stored for them in this save (always sent, so they know when to start syncing).</summary>
+    internal static void SendInitial(string playerId, IPEndPoint endPoint)
+    {
+        var packet = new InitialPlayerInventoryPacket();
+
+        try
+        {
+            var slots = Load(playerId);
+            if (slots != null)
+            {
+                packet.HasData = true;
+                packet.Slots = slots;
+            }
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Failed to load stored vacpack for {playerId}: {ex.Message}");
+        }
+
+        Main.Server.SendToClient(packet, endPoint);
+    }
+
+    internal static void Store(string playerId, List<InventorySlot> slots)
+    {
+        if (string.IsNullOrEmpty(playerId))
+            return;
+
+        var save = CurrentSaveKey();
+        if (!Stored.TryGetValue(save, out var players))
+            Stored[save] = players = new Dictionary<string, List<InventorySlot>>();
+
+        players[playerId] = slots;
+
+        try
+        {
+            var path = FilePath(save, playerId);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+            var tempPath = path + ".tmp";
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(slots, JsonOptions));
+            File.Move(tempPath, path, true);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Failed to save vacpack for {playerId}: {ex.Message}");
+        }
+    }
+
+    private static List<InventorySlot>? Load(string playerId)
+    {
+        var save = CurrentSaveKey();
+        if (Stored.TryGetValue(save, out var players) && players.TryGetValue(playerId, out var cached))
+            return cached;
+
+        var path = FilePath(save, playerId);
+        if (!File.Exists(path))
+            return null;
+
+        var slots = JsonSerializer.Deserialize<List<InventorySlot>>(File.ReadAllText(path));
+        if (slots == null)
+            return null;
+
+        if (!Stored.TryGetValue(save, out players))
+            Stored[save] = players = new Dictionary<string, List<InventorySlot>>();
+
+        players[playerId] = slots;
+        return slots;
+    }
+
+    private static string CurrentSaveKey()
+    {
+        try
+        {
+            var director = GameContext.Instance.AutoSaveDirector;
+            var metadata = director._currentGameMetadata;
+
+            if (metadata != null && metadata.HasValue && !string.IsNullOrEmpty(metadata.Value.GameName))
+                return metadata.Value.GameName;
+
+            var saveName = director.CurrentSaveGameName();
+            if (!string.IsNullOrEmpty(saveName))
+                return saveName;
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogDebug($"Could not read the current save's name: {ex.Message}");
+        }
+
+        return "unknown_save";
+    }
+
+    private static string FilePath(string save, string playerId)
+        => Path.Combine(MelonEnvironment.UserDataDirectory, "SR2MP", "Inventories", Sanitize(save), Sanitize(playerId) + ".json");
+
+    private static string Sanitize(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+    }
+
+    #endregion
+}
