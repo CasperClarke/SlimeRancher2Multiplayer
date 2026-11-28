@@ -112,6 +112,10 @@ internal enum PacketType : byte
     SanctuaryTheme = 118,         // Both Ways                                    Low (manual)                          On a decorated room changing its theme
     SanctuaryThemeOwned = 119,    // Both Ways                                    Low (manual)                          On a room theme being unlocked
     InitialSanctuary = 123,       // Server -> Client                             Low (depends on join)                 Room themes and unlocked themes on join
+    BlueprintUnlock = 124,        // Both Ways                                    Low (manual)                          On a gadget blueprint being unlocked (gifts, pods, shop)
+    InitialBlueprints = 125,      // Server -> Client                             Low (depends on join)                 Unlocked gadget blueprints on join
+    ShopPurchase = 126,           // Both Ways                                    Low (manual)                          On a shop item being bought (limited stock)
+    InitialShopPurchases = 127,   // Server -> Client                             Low (depends on join)                 Shop items bought since the last restock, on join
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
     ReservedCompression = 255     // Both Ways                                    Very High                             For packet compression

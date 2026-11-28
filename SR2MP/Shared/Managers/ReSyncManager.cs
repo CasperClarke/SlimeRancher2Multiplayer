@@ -8,6 +8,7 @@ using SR2MP.Components.UI;
 using SR2MP.Packets;
 using SR2MP.Packets.Ammo;
 using SR2MP.Packets.Economy;
+using SR2MP.Packets.Gadget;
 using SR2MP.Packets.Internal;
 using SR2MP.Packets.Loading;
 using SR2MP.Packets.Sanctuary;
@@ -76,6 +77,8 @@ internal sealed class ReSyncManager
         SendPlortDepositorsPacket(endPoint);
         SendPrismaBarriersPacket(endPoint);
         SendSanctuaryPacket(endPoint);
+        SendBlueprintsPacket(endPoint);
+        SendShopPurchasesPacket(endPoint);
         SendDroneCloudPacket(endPoint);
         SendComponentsPacket(endPoint);
         SendConversationsPacket(endPoint);
@@ -129,6 +132,8 @@ internal sealed class ReSyncManager
         var plortDepositorsPacket   = CreatePlortDepositorsPacket();
         var prismaBarriersPacket    = CreatePrismaBarriersPacket();
         var sanctuaryPacket         = CreateSanctuaryPacket();
+        var blueprintsPacket        = CreateBlueprintsPacket();
+        var shopPurchasesPacket     = CreateShopPurchasesPacket();
         var componentsPacket        = CreateComponentsPacket();
         var eventsRaisedPacket      = CreateEventsRaisedPacket();
 
@@ -168,6 +173,8 @@ internal sealed class ReSyncManager
             Main.Server.SendToClient(plortDepositorsPacket, client.EndPoint);
             Main.Server.SendToClient(prismaBarriersPacket,  client.EndPoint);
             Main.Server.SendToClient(sanctuaryPacket,       client.EndPoint);
+            Main.Server.SendToClient(blueprintsPacket,      client.EndPoint);
+            Main.Server.SendToClient(shopPurchasesPacket,   client.EndPoint);
             Main.Server.SendToClient(componentsPacket,      client.EndPoint);
             Main.Server.SendToClient(eventsRaisedPacket,  client.EndPoint);
 
@@ -431,6 +438,38 @@ internal sealed class ReSyncManager
         }
 
         return new InitialPrismaBarriersPacket { Barriers = barriersList };
+    }
+
+    private static void SendBlueprintsPacket(IPEndPoint client)
+        => Main.Server.SendToClient(CreateBlueprintsPacket(), client);
+
+    private static InitialBlueprintsPacket CreateBlueprintsPacket()
+    {
+        try
+        {
+            return new InitialBlueprintsPacket { GadgetIds = Patches.Gadget.BlueprintSync.GetUnlocked() };
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Failed to collect blueprints for sync: {ex.Message}");
+            return new InitialBlueprintsPacket();
+        }
+    }
+
+    private static void SendShopPurchasesPacket(IPEndPoint client)
+        => Main.Server.SendToClient(CreateShopPurchasesPacket(), client);
+
+    private static InitialShopPurchasesPacket CreateShopPurchasesPacket()
+    {
+        try
+        {
+            return new InitialShopPurchasesPacket { Categories = Patches.Economy.ShopPurchaseSync.GetAll() };
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Failed to collect shop purchases for sync: {ex.Message}");
+            return new InitialShopPurchasesPacket();
+        }
     }
 
     private static void SendSanctuaryPacket(IPEndPoint client)

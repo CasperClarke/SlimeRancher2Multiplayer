@@ -25,7 +25,8 @@ internal static class NetworkEventManager
     private static readonly HashSet<string> EventKeyWhitelist = new()
     {
         "endGameRewardGranted", // End Game Reward (notification?)
-        "objectDiscovered"      // A LOT of unlocked things
+        "objectDiscovered",     // A LOT of unlocked things
+        "Gift"                  // Character gifts received (the items themselves sync via blueprint / refinery / component sync)
     };
 
     // Blacklist
@@ -61,7 +62,7 @@ internal static class NetworkEventManager
         "corralled",                // no need to sync (analytics)
         "groupcorralled",           // no need to sync (analytics)
         "objectSuctioned",          // already synced via actor update
-        "Gift",                     // not synced YET, NPC relationship
+        "Gift",                     // synced, see the whitelist above
         "selected",                 // no need to sync (gadget menu)
         "modeOpened",               // already synchronized / no need (gadget placement mode)
         "modeClosed",               // already synchronized / no need (gadget placement mode)
