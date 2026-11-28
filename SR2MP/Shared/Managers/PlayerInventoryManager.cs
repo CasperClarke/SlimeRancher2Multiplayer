@@ -308,7 +308,7 @@ internal static class PlayerInventoryManager
         return slots;
     }
 
-    private static string CurrentSaveKey()
+    internal static string CurrentSaveKey()
     {
         try
         {
@@ -333,7 +333,7 @@ internal static class PlayerInventoryManager
     private static string FilePath(string save, string playerId)
         => Path.Combine(MelonEnvironment.UserDataDirectory, "SR2MP", "Inventories", Sanitize(save), Sanitize(playerId) + ".json");
 
-    private static string Sanitize(string name)
+    internal static string Sanitize(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
         return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());

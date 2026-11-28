@@ -130,6 +130,7 @@ internal sealed class ReSyncManager
         SendUpgradesPacket(endPoint);
         SendDroneResourcesPacket(endPoint);
         SendRanchSimulationPackets(endPoint);
+        SendRadiantSlimesPacket(endPoint);
         SendActorsPacket(endPoint, PlayerIdGenerator.GetPlayerIDNumber(playerId));
         SendGadgetLinksPacket(endPoint);
         SendTeleporterLinksPacket(endPoint);
@@ -296,6 +297,7 @@ internal sealed class ReSyncManager
             SendWeatherPacket(client.EndPoint);
             SendDroneResourcesPacket(client.EndPoint);
             SendRanchSimulationPackets(client.EndPoint);
+            SendRadiantSlimesPacket(client.EndPoint);
             SendActorsPacket(client.EndPoint, PlayerIdGenerator.GetPlayerIDNumber(client.PlayerId));
             SendGadgetLinksPacket(client.EndPoint);
             SendTeleporterLinksPacket(client.EndPoint);
@@ -425,6 +427,19 @@ internal sealed class ReSyncManager
         catch (Exception ex)
         {
             SrLogger.LogWarning($"Could not send the sprinkle canisters: {ex.Message}");
+        }
+    }
+
+    // The world's record of rare glowing slimes, before the actors that may spawn and draw from it.
+    private static void SendRadiantSlimesPacket(IPEndPoint client)
+    {
+        try
+        {
+            NetworkRadiantManager.SendInitial(client);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not send the glowing slime record: {ex.Message}");
         }
     }
 

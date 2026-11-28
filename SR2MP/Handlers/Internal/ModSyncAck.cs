@@ -102,6 +102,7 @@ internal sealed class ModSyncAckHandler : BasePacketHandler<ModSyncPacket>
 
         // Only on join, not on resync, so a resync never rolls back what they picked up since.
         PlayerInventoryManager.SendInitial(packet.PlayerId, clientEp!);
+        ResearchDroneManager.SendInitial(packet.PlayerId, clientEp!);
 
         SrLogger.LogMessage(
             $"Player {packet.PlayerId} successfully connected",

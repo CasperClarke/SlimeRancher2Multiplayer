@@ -192,6 +192,8 @@ public sealed class SR2MPClient
             packetManager.RegisterHandlers(Main.Core);
 
             PlayerInventoryManager.ResetClient();
+            ResearchDroneManager.ResetClient();
+            NetworkRadiantManager.ResetClient();
 
             isConnected = true;
             MainThreadDispatcher.KeepRunningInBackground();

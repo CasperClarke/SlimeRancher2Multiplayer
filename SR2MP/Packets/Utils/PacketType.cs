@@ -150,6 +150,8 @@ internal enum PacketType : byte
     TangleVine = 161,             // Both Ways                                    Low (grab vine steps)                 A tangle's grab vine growing, pulling, dropping or going, from the tangle's owner
     CheatRequest = 162,           // Client -> Server                             Low (manual)                          A cheat menu action a client asks the host to run (host's cheat setting decides)
     CheatRun = 163,               // Server -> All Clients                        Low (manual)                          A cheat every game runs its own part of
+    RadiantSlimes = 164,          // Both Ways                                    Low (on draw, catch or loss)          The shared record of rare glowing slimes: spawn draws, catches and lost ones
+    ResearchDrones = 165,         // Both Ways                                    Low (on reading a log)                Research drone logs a client has read (kept per player on the host, sent back on join)
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
     ReservedCompression = 255     // Both Ways                                    Very High                             For packet compression
