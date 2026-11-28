@@ -6,6 +6,7 @@ using Il2CppMonomiPark.SlimeRancher.Regions;
 using Il2CppMonomiPark.SlimeRancher.Slime;
 using JetBrains.Annotations;
 using SR2MP.Packets.Actor;
+using SR2MP.Shared.Managers;
 using SR2MP.Shared.Utils;
 using Starlight.Storage;
 using Delegate = Il2CppSystem.Delegate;
@@ -38,6 +39,55 @@ internal sealed partial class NetworkActor : MonoBehaviour
     private const float OwnerSilenceMax = 11f;
 
     internal bool OwnerRecentlyHeard => UnityEngine.Time.time - lastOwnerHeardTime < ownerSilenceThreshold;
+
+    /// <summary>
+    /// True if another player who is still in the game owns this actor and has sent updates for it recently.
+    /// </summary>
+    internal bool IsActivelyOwnedByOtherPlayer =>
+        !LocallyOwned
+        && !string.IsNullOrEmpty(CurrentOwnerId)
+        && CurrentOwnerId != LocalID
+        && PlayerManager.CheckPlayerExists(CurrentOwnerId)
+        && OwnerRecentlyHeard;
+
+    /// <summary>
+    /// Time another player last claimed this actor (vacuumed or is holding it).
+    /// </summary>
+    internal float LastRemoteClaimTime = -1000f;
+
+    // How long we leave an actor alone after another player claimed it. Random per claim: with a
+    // fixed time, two players vacuuming the same item kept grabbing it back at the same instant.
+    private float remoteClaimLockout = 2f;
+
+    internal bool RecentlyClaimedByOtherPlayer => UnityEngine.Time.time - LastRemoteClaimTime < remoteClaimLockout;
+
+    internal void NoteRemoteClaim()
+    {
+        LastRemoteClaimTime = UnityEngine.Time.time;
+        remoteClaimLockout = UnityEngine.Random.Range(1.5f, 3f);
+    }
+
+    /// <summary>
+    /// Time this game last claimed the actor itself (vac, a slime starting to eat it, waking up nearby).
+    /// </summary>
+    internal float LastLocalClaimTime = -1000f;
+
+    /// <summary>
+    /// Makes sure the owner is known and the "owner still there" timer is running. Start() does
+    /// this too, but ownership is decided right after an actor is created, before Start() has run.
+    /// </summary>
+    internal void EnsureOwnerInfo()
+    {
+        if (ownerSilenceThreshold <= 0f)
+            ResetOwnerValidityTime();
+
+        if (LocallyOwned || !string.IsNullOrEmpty(CurrentOwnerId))
+            return;
+
+        var id = ActorId.Value;
+        if (id != 0 && NetworkActorManager.KnownOwners.TryGetValue(id, out var owner))
+            CurrentOwnerId = owner;
+    }
 
     private void UpdateOwnerValidity() => lastOwnerHeardTime = UnityEngine.Time.time;
 
@@ -134,6 +184,7 @@ internal sealed partial class NetworkActor : MonoBehaviour
 
             CachedLocallyOwned = LocallyOwned;
             ResetOwnerValidityTime();
+            EnsureOwnerInfo();
 
             GetActorType();
 
@@ -197,23 +248,50 @@ internal sealed partial class NetworkActor : MonoBehaviour
         {
             var actorId = ActorId;
 
-            if (actorId.Value == 0)
+            if (actorId.Value == 0 || !NetworkActorManager.CanSendActorChanges)
                 yield break;
+
+            // When an actor wakes up near us (it came into our loaded area), only take it over if nobody
+            // else is actively simulating it. Taking it from a player who is carrying it pulled it
+            // out of their vac, and left it frozen for everyone else.
+            EnsureOwnerInfo();
+
+            if (!hibernating && IsActivelyOwnedByOtherPlayer)
+            {
+                LocallyOwned = false;
+                yield break;
+            }
+
+            // A tangle bud hanging on another player's stalk: here it has no stalk to hang from and
+            // would fall. Only picking it (vac) takes it over.
+            if (!hibernating && NetworkTangleManager.IsHangingBud(actorId.Value))
+            {
+                LocallyOwned = false;
+                yield break;
+            }
 
             LocallyOwned = !hibernating;
 
             if (hibernating)
+            {
                 Main.SendToAllOrServer(new ActorUnloadPacket
                 {
                     ActorId  = actorId,
                     SenderId = LocalID
                 });
+            }
             else
+            {
+                CurrentOwnerId = LocalID;
+                LastLocalClaimTime = UnityEngine.Time.time;
+                NetworkActorManager.RememberOwner(actorId.Value, LocalID);
+
                 Main.SendToAllOrServer(new ActorTransferPacket
                 {
                     ActorId = actorId,
                     OwnerId = LocalID
                 });
+            }
         }
         catch (Exception ex)
         {
@@ -264,7 +342,7 @@ internal sealed partial class NetworkActor : MonoBehaviour
 
             SyncTimer = Timers.ActorTimer;
 
-            if (LocallyOwned)
+            if (LocallyOwned && NetworkActorManager.CanSendActorChanges)
             {
                 SendStateUpdate();
                 SendWorldUpdate();
@@ -313,6 +391,9 @@ internal sealed partial class NetworkActor : MonoBehaviour
         }
     }
 
+    /// <summary>Set when the object goes away but the actor lives on (a ringtail statue keeping its slime).</summary>
+    internal bool SuppressDestroyPacket;
+
     [UsedImplicitly]
     public void OnDestroy()
     {
@@ -321,7 +402,7 @@ internal sealed partial class NetworkActor : MonoBehaviour
 
         ResetLabyrinthToVanilla();
 
-        if (LocallyOwned)
+        if (LocallyOwned && !SuppressDestroyPacket && NetworkActorManager.CanSendActorChanges)
         {
             if (SystemContext.Instance != null && SystemContext.Instance.SceneLoader != null && SystemContext.Instance.SceneLoader.IsSceneLoadInProgress)
                 return;

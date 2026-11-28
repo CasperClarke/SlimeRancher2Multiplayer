@@ -10,8 +10,17 @@ internal sealed partial class MultiplayerUI
 {
     public void Host(ushort port)
     {
+        // Every way of hosting starts without a code and sets its own afterwards.
+        hostJoinCode = string.Empty;
+        hostJoinCodeCopyStatus = string.Empty;
+        hostJoinCodePending = false;
+        hostJoinCodeIsManual = false;
+
         MenuEUtil.CloseOpenMenu();
         Main.Server.Start(port, true);
+
+        // Shown under the join code: players on the host's own network can always type this in.
+        hostLanAddress = JoinCode.GetLocalLanAddress()?.ToString() ?? string.Empty;
         Main.SetConfigValue("host_port", hostLocalPortInput);
     }
 
@@ -28,7 +37,29 @@ internal sealed partial class MultiplayerUI
         }
 
         Host(localPort);
-        hostJoinCode = JoinCode.Encode(address, tunnelPort);
+        hostJoinCode = JoinCode.EncodeWithLan(address, tunnelPort, localPort);
+    }
+
+    private void TryHostSimple(ushort port)
+    {
+        hostManualError = string.Empty;
+        hostJoinCode = string.Empty;
+        hostJoinCodeCopyStatus = string.Empty;
+
+        Host(port);
+
+        hostJoinCodePending = true;
+        AutoHost.BeginManualJoinCode(port, code =>
+        {
+            hostJoinCodePending = false;
+
+            // The server may have been stopped or restarted on another port while we were looking up the address.
+            if (code != null && Main.Server.IsRunning && Main.Server.Port == port && string.IsNullOrEmpty(hostJoinCode))
+            {
+                hostJoinCode = code;
+                hostJoinCodeIsManual = true;
+            }
+        });
     }
 
     internal void StartAutoHost()
@@ -65,6 +96,8 @@ internal sealed partial class MultiplayerUI
 
         ip = ResolveIp(ip);
 
+        Main.Client.FallbackEndPoint = null;
+        Main.Client.LanAttemptFailed = false;
         Main.Client.Connect(ip, port);
 
         Main.SetConfigValue("recent_ip", joinIpInput);
@@ -75,7 +108,7 @@ internal sealed partial class MultiplayerUI
     {
         joinCodeError = string.Empty;
 
-        if (!JoinCode.TryDecode(joinCodeInput, out var address, out var port, out var error))
+        if (!JoinCode.TryDecode(joinCodeInput, out var address, out var port, out var lanEndPoint, out var error))
         {
             joinCodeError = error;
             return;
@@ -83,7 +116,65 @@ internal sealed partial class MultiplayerUI
 
         joinIpInput = address.ToString();
         joinPortInput = port.ToString();
-        Connect(joinIpInput, port);
+
+        if (lanEndPoint == null)
+        {
+            Connect(joinIpInput, port);
+            return;
+        }
+
+        // On the host's home network, connect to their LAN address first: most routers can't
+        // connect to their own public IP. If that doesn't answer, fall back to the public address.
+        if (JoinCode.IsOnSameLan(lanEndPoint.Address))
+        {
+            ConnectLanFirst(lanEndPoint, new IPEndPoint(address, port), "it is on one of your networks");
+            return;
+        }
+
+        // The subnet check can miss (mesh Wi-Fi, a VPN in the way). Sharing the host's public
+        // address means sharing their router, so ask the internet which address we have.
+        if (joinCodeChecking)
+            return;
+
+        joinCodeChecking = true;
+        joinCodeError = "Checking your network...";
+
+        var publicEndPoint = new IPEndPoint(address, port);
+        Task.Run(() =>
+        {
+            var ownPublicIp = AutoHost.TryGetExternalIp();
+            var sameRouter = ownPublicIp != null && ownPublicIp.Equals(address);
+
+            MainThreadDispatcher.Instance.Enqueue(() =>
+            {
+                joinCodeChecking = false;
+                joinCodeError = string.Empty;
+
+                if (Main.Client.IsConnected || Main.Client.IsConnecting || Main.Server.IsRunning)
+                    return;
+
+                if (sameRouter)
+                    ConnectLanFirst(lanEndPoint, publicEndPoint, "you share the host's public address");
+                else
+                    Connect(publicEndPoint.Address.ToString(), (ushort)publicEndPoint.Port);
+            });
+        });
+    }
+
+    private bool joinCodeChecking;
+
+    private void ConnectLanFirst(IPEndPoint lanEndPoint, IPEndPoint publicEndPoint, string why)
+    {
+        SrLogger.LogMessage("Trying the host's local network address first...",
+            $"Join code: trying LAN {lanEndPoint} before {publicEndPoint} ({why})");
+
+        MenuEUtil.CloseOpenMenu();
+        Main.Client.FallbackEndPoint = publicEndPoint;
+        Main.Client.LanAttemptFailed = false;
+        Main.Client.Connect(lanEndPoint.Address.ToString(), lanEndPoint.Port, SR2MP.Client.SR2MPClient.LanConnectionTimeoutSeconds);
+
+        Main.SetConfigValue("recent_ip", joinIpInput);
+        Main.SetConfigValue("recent_port", joinPortInput);
     }
 
     private void TryJoinManual(string ip, ushort port)
@@ -164,6 +255,14 @@ internal sealed partial class MultiplayerUI
 
         chatHidden = !chatHidden;
         internalChatToggle = true;
+
+        if (chatHidden)
+        {
+            // Hidden chat can't be focused. Leaving these set made the chat box keep swallowing keys.
+            isChatFocused = false;
+            if (activeInputId == "chat_input")
+                activeInputId = string.Empty;
+        }
 
         if (chatHidden && disabledInput)
         {

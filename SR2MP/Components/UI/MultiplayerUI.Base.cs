@@ -43,6 +43,7 @@ internal sealed partial class MultiplayerUI : MonoBehaviour
         HandleUIToggle();
         HandleChatToggle();
         HandleChatInput();
+        HandleUnstuck();
     }
 
     private void OnGUI()

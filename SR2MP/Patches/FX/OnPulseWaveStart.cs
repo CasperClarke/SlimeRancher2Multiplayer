@@ -15,6 +15,16 @@ internal static class OnPulseWaveStart
     // Generous so objects on the edge of the wave are claimed too.
     private const float RadiusMargin = 1.25f;
 
+    private static Quaternion GetRotation(PulseWaveAbilityBehavior behavior)
+    {
+        var origin = behavior.VacOrigin;
+        if (origin)
+            return origin.rotation;
+
+        var player = SceneContext.Instance?.Player;
+        return player ? player!.transform.rotation : Quaternion.identity;
+    }
+
     private static Vector3 GetOrigin(PulseWaveAbilityBehavior behavior)
     {
         var origin = behavior.VacOrigin;
@@ -73,7 +83,8 @@ internal static class OnPulseWaveStart
             Main.SendToAllOrServer(new PlayerFXPacket
             {
                 FX = PlayerFXType.PulseWave,
-                Position = GetOrigin(__instance)
+                Position = GetOrigin(__instance),
+                Rotation = GetRotation(__instance)
             });
 
             Main.SendToAllOrServer(new PlayerFXPacket

@@ -24,3 +24,42 @@ internal sealed class PhaseSitesHandler : BasePacketHandler<PhaseSitesPacket>
         return false;
     }
 }
+
+[PacketHandler((byte)PacketType.PhaseMove, HandlerType.Client)]
+internal sealed class PhaseMoveHandler : BasePacketHandler<PhaseMovePacket>
+{
+    protected override bool Handle(PhaseMovePacket packet, IPEndPoint? _)
+    {
+        HandlingPacket = true;
+        try
+        {
+            PhaseSiteSync.ApplyMove(packet.FromSite, packet.ToSite);
+        }
+        finally
+        {
+            HandlingPacket = false;
+        }
+
+        return false;
+    }
+}
+
+[PacketHandler((byte)PacketType.ZoneLoadState)]
+internal sealed class ZoneLoadStateHandler : BasePacketHandler<ZoneLoadStatePacket>
+{
+    protected override bool Handle(ZoneLoadStatePacket packet, IPEndPoint? _)
+    {
+        ZoneOwnership.Apply(packet);
+        return true;
+    }
+}
+
+[PacketHandler((byte)PacketType.GingerPatches)]
+internal sealed class GingerPatchesHandler : BasePacketHandler<GingerPatchesPacket>
+{
+    protected override bool Handle(GingerPatchesPacket packet, IPEndPoint? _)
+    {
+        GingerSync.Apply(packet);
+        return true;
+    }
+}

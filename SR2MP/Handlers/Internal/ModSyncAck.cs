@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using Il2CppMonomiPark.SlimeRancher.Economy;
 using SR2MP.Api;
 using SR2MP.Packets.Internal;
@@ -13,6 +13,26 @@ internal sealed class ModSyncAckHandler : BasePacketHandler<ModSyncPacket>
 {
     protected override bool Handle(ModSyncPacket packet, IPEndPoint? clientEp)
     {
+        // Everyone in a session needs the same build of this mod: the network messages differ
+        // between builds, so a mismatched player would desync instead of failing cleanly.
+        var clientBuild = packet.Mods.Remove(ModSyncPacket.SelfVersionKey, out var self)
+            ? self.Version
+            : "an older build";
+
+        if (clientBuild != ModSyncPacket.SelfBuild)
+        {
+            SrLogger.LogMessage($"Turned away a player on {BuildInfo.Name} {clientBuild} (host runs {ModSyncPacket.SelfBuild})");
+
+            Main.Server.SendToClient(new ConnectionDenyPacket
+            {
+                Reason = $"The host runs {BuildInfo.Name} {ModSyncPacket.SelfBuild} and you run {clientBuild}. " +
+                         "Both players need the same SR2MP.dll."
+            }, clientEp!);
+            Main.Server.ClientManager.RemoveClient(clientEp!);
+
+            return false;
+        }
+
         var clientNeeds = new List<string>();
         var hostNeeds = new List<string>();
 
@@ -68,7 +88,8 @@ internal sealed class ModSyncAckHandler : BasePacketHandler<ModSyncPacket>
             Money = money,
             RainbowMoney = rainbowMoney,
             AllowCheats = Main.AllowCheats,
-            NetData = netData
+            NetData = netData,
+            Currencies = SR2MP.Shared.Utils.CurrencySnapshot.Collect()
         };
 
         // The connectAck is different because of initialJoin, otherwise another PlayerJoin request will be sent

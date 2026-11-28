@@ -1,5 +1,7 @@
 using HarmonyLib;
 using Il2CppMonomiPark.SlimeRancher.DataModel;
+using Il2CppMonomiPark.SlimeRancher.Prestige;
+using SR2MP.Components.Actor;
 using SR2MP.Packets.Economy;
 
 namespace SR2MP.Patches.Economy;
@@ -51,6 +53,8 @@ internal static class RewardProgressSync
     /// <summary>Call with HandlingPacket set.</summary>
     internal static void Apply(RewardProgressChange change, string rewardId, string itemId, int count)
     {
+        OnRewardPayout.LastRemoteProgress = UnityEngine.Time.time;
+
         var model = Model;
         if (model == null || string.IsNullOrEmpty(rewardId))
             return;
@@ -165,5 +169,67 @@ internal static class OnRewardCleared
     {
         if (__result)
             RewardProgressSync.Send(RewardProgressChange.ClearReward, rewardId, null, 0);
+    }
+}
+
+/// <summary>
+/// Every game sees the same item fly into the late-game deposit, so only the game that simulates
+/// the item hands it in. Otherwise one item would count once per player, now that progress is shared.
+/// </summary>
+[HarmonyPatch(typeof(ResourceDepositor), nameof(ResourceDepositor.OnTriggerEnter))]
+internal static class OnRewardDeposit
+{
+    internal static float LastLocalDeposit = float.NegativeInfinity;
+
+    public static bool Prefix(Collider otherCollider)
+    {
+        if (!Main.Server.IsRunning && !Main.Client.IsConnected)
+            return true;
+
+        try
+        {
+            var networkActor = otherCollider ? otherCollider.GetComponentInParent<NetworkActor>() : null;
+            if (networkActor && !networkActor!.LocallyOwned)
+                return false;
+
+            LastLocalDeposit = UnityEngine.Time.time;
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogDebug($"Reward deposit check failed: {ex.Message}");
+        }
+
+        return true;
+    }
+}
+
+/// <summary>
+/// The rewards come out only where the deposit that completed them happened. Progress written from
+/// another player's packet must not pay out a second time here, also when the payout runs a little
+/// later than the packet (from an animation).
+/// </summary>
+[HarmonyPatch(typeof(RewardsKiosk), nameof(RewardsKiosk.DispenseRewards))]
+internal static class OnRewardPayout
+{
+    private const float RemoteWindowSeconds = 10f;
+
+    internal static float LastRemoteProgress = float.NegativeInfinity;
+
+    public static bool Prefix(string rewardTrackId)
+    {
+        if (!Main.Server.IsRunning && !Main.Client.IsConnected)
+            return true;
+
+        if (HandlingPacket)
+            return false;
+
+        var now = UnityEngine.Time.time;
+        if (now - LastRemoteProgress <= RemoteWindowSeconds && LastRemoteProgress > OnRewardDeposit.LastLocalDeposit)
+        {
+            SrLogger.LogDebug($"Held back reward payout {rewardTrackId}: another player's deposit completed it");
+            return false;
+        }
+
+        return true;
     }
 }

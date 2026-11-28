@@ -20,3 +20,26 @@ internal sealed class PhaseSitesPacket : IPacket
             .Select(s => s!)
             .ToList();
 }
+
+/// <summary>The host moved a phasing resource from one site to another; the client replays the same move.</summary>
+internal sealed class PhaseMovePacket : IPacket
+{
+    public string FromSite = string.Empty;
+    public string ToSite = string.Empty;
+
+    public PacketType Type => PacketType.PhaseMove;
+    public PacketReliability Reliability => PacketReliability.Reliable;
+    public NetworkChannel Channel => NetworkChannel.WorldState;
+
+    public void Serialise(PacketWriter writer)
+    {
+        writer.WriteString(FromSite);
+        writer.WriteString(ToSite);
+    }
+
+    public void Deserialise(PacketReader reader)
+    {
+        FromSite = reader.ReadString() ?? string.Empty;
+        ToSite = reader.ReadString() ?? string.Empty;
+    }
+}

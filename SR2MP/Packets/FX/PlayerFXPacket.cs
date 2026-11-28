@@ -24,6 +24,8 @@ internal sealed class PlayerFXPacket : IPacket
 
     public PlayerFXType FX;
     public Vector3 Position;
+    // Only sent for PulseWave: the wave travels along the vac's aim, not along the world's axes.
+    public Quaternion Rotation = Quaternion.identity;
     public string Player;
 
     public PacketType Type => PacketType.PlayerFX;
@@ -35,7 +37,11 @@ internal sealed class PlayerFXPacket : IPacket
         writer.WriteEnum(FX);
 
         if (!IsPlayerSoundDictionary[FX])
+        {
             writer.WriteVector3(Position);
+            if (FX == PlayerFXType.PulseWave)
+                writer.WriteQuaternion(Rotation);
+        }
         else
             writer.WriteStringWithoutSize(Player);
     }
@@ -45,7 +51,10 @@ internal sealed class PlayerFXPacket : IPacket
         FX = reader.ReadEnum<PlayerFXType>();
 
         if (!IsPlayerSoundDictionary[FX])
+        {
             Position = reader.ReadVector3();
+            Rotation = FX == PlayerFXType.PulseWave ? reader.ReadQuaternion() : Quaternion.identity;
+        }
         else
             Player = reader.ReadPooledStringOfSize(16)!;
     }

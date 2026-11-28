@@ -6,33 +6,6 @@ using SR2MP.Patches.Sanctuary;
 
 namespace SR2MP.Handlers.Sanctuary;
 
-[PacketHandler((byte)PacketType.SanctuaryTheme)]
-internal sealed class SanctuaryThemeHandler : BasePacketHandler<SanctuaryThemePacket>
-{
-    protected override bool Handle(SanctuaryThemePacket packet, IPEndPoint? _)
-    {
-        if (string.IsNullOrEmpty(packet.RoomId))
-            return false;
-
-        HandlingPacket = true;
-
-        try
-        {
-            SanctuarySync.ApplyRoomTheme(packet.RoomId, packet.ThemeId);
-        }
-        catch (Exception ex)
-        {
-            SrLogger.LogDebug($"Failed to apply room theme: {ex.Message}");
-        }
-        finally
-        {
-            HandlingPacket = false;
-        }
-
-        return true;
-    }
-}
-
 [PacketHandler((byte)PacketType.SanctuaryThemeOwned)]
 internal sealed class SanctuaryThemeOwnedHandler : BasePacketHandler<SanctuaryThemeOwnedPacket>
 {
@@ -76,18 +49,6 @@ internal sealed class InitialSanctuaryHandler : BasePacketHandler<InitialSanctua
         try
         {
             ApplyOwnedThemes(packet.OwnedThemes);
-
-            foreach (var room in packet.Rooms)
-            {
-                try
-                {
-                    SanctuarySync.ApplyRoomTheme(room.RoomId, room.ThemeId);
-                }
-                catch (Exception ex)
-                {
-                    SrLogger.LogDebug($"Failed to apply initial room theme: {ex.Message}");
-                }
-            }
         }
         finally
         {

@@ -24,7 +24,7 @@ internal static class CosmeticsSync
     internal static bool IsSharedTarget(PaletteTarget? target)
         => target && target!.TryCast<VacPaletteTarget>() == null;
 
-    private static Palette? FindPalette(string id)
+    internal static Palette? FindPalette(string id)
     {
         if (string.IsNullOrEmpty(id))
             return null;

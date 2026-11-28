@@ -37,87 +37,8 @@ internal static class SanctuarySync
         return ThemesById.TryGetValue(themeId, out var found) ? found : null;
     }
 
-    internal static SanctuaryRoomController? FindLoadedRoom(string roomId)
-    {
-        foreach (var controller in Resources.FindObjectsOfTypeAll<SanctuaryRoomController>())
-        {
-            if (controller && controller.gameObject.scene.IsValid() && controller.Id == roomId)
-                return controller;
-        }
-
-        return null;
-    }
-
-    /// <summary>Applies a room theme received from another player. Call with HandlingPacket set.</summary>
-    internal static void ApplyRoomTheme(string roomId, string themeId)
-    {
-        var theme = FindTheme(themeId);
-        if (!string.IsNullOrEmpty(themeId) && !theme)
-        {
-            SrLogger.LogWarning($"Unknown room theme '{themeId}', skipping.");
-            return;
-        }
-
-        var controller = FindLoadedRoom(roomId);
-        if (controller)
-        {
-            theme ??= controller!._defaultTheme;
-            if (controller!.GetTheme() != theme)
-                controller.SetTheme(theme);
-            return;
-        }
-
-        var rooms = GameState.AllSanctuaryRooms();
-        if (!rooms.TryGetValue(roomId, out var model))
-            model = GameState.InitializeSanctuaryRoomModel(roomId);
-
-        model?.SetTheme(theme);
-    }
-
     internal static SanctuaryThemeInventoryModel? ThemeInventory =>
         SceneContext.Instance?.PlayerState?._model?.SanctuaryThemeInventory;
-}
-
-[HarmonyPatch(typeof(SanctuaryRoomController), nameof(SanctuaryRoomController.SetTheme))]
-internal static class OnSanctuaryRoomSetTheme
-{
-    public static void Prefix(SanctuaryRoomController __instance, out string __state)
-    {
-        __state = string.Empty;
-
-        try
-        {
-            __state = SanctuarySync.GetThemeId(__instance.GetTheme());
-        }
-        catch { /* only used to skip redundant sends */ }
-    }
-
-    public static void Postfix(SanctuaryRoomController __instance, ThemeDefinition theme, string __state)
-    {
-        if (!SanctuarySync.InSession || HandlingPacket)
-            return;
-
-        try
-        {
-            var themeId = SanctuarySync.GetThemeId(theme);
-            if (themeId == __state)
-                return;
-
-            var roomId = __instance.Id;
-            if (string.IsNullOrEmpty(roomId))
-                return;
-
-            Main.SendToAllOrServer(new SanctuaryThemePacket
-            {
-                RoomId = roomId,
-                ThemeId = themeId
-            });
-        }
-        catch (Exception ex)
-        {
-            SrLogger.LogDebug($"Failed to send room theme: {ex.Message}");
-        }
-    }
 }
 
 [HarmonyPatch(typeof(SanctuaryThemeInventoryModel), nameof(SanctuaryThemeInventoryModel.SetThemeOwned))]

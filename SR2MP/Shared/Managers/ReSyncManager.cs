@@ -38,7 +38,67 @@ internal sealed class ReSyncManager
         cooldowns[endPoint.ToString()] = DateTime.UtcNow;
     }
 
+    // Joins and resyncs asked for while the host is loading a zone. Actor spawns and destroys are
+    // held back during a load (but already passed on to the other players), so a snapshot taken
+    // now would miss them: the asking player would keep things that are gone and lack new ones.
+    private static readonly List<(string PlayerId, IPEndPoint EndPoint)> PendingSyncs = new();
+    private static float pendingSyncsSince;
+    private const float MaxPendingSyncSeconds = 60f;
+
+    internal static void ClearPendingSyncs() => PendingSyncs.Clear();
+
+    /// <summary>
+    /// Sends the snapshots that waited for a zone load. Called every frame on the main thread.
+    /// </summary>
+    internal static void RunPendingSyncs()
+    {
+        if (PendingSyncs.Count == 0)
+            return;
+
+        if (NetworkActorManager.IsSceneLoadingNow
+            && UnityEngine.Time.realtimeSinceStartup - pendingSyncsSince < MaxPendingSyncSeconds)
+            return;
+
+        var waiting = PendingSyncs.ToArray();
+        PendingSyncs.Clear();
+
+        if (!Main.Server.IsRunning)
+            return;
+
+        NetworkActorManager.RunDeferredWorldChanges(true);
+
+        foreach (var (playerId, endPoint) in waiting)
+        {
+            try
+            {
+                if (Main.Server.ClientManager.TryGetClient(endPoint, out _))
+                    SendWorldTo(playerId, endPoint);
+            }
+            catch (Exception ex)
+            {
+                SrLogger.LogError($"Could not send the world to {playerId}: {ex}");
+            }
+        }
+    }
+
     public static void SynchronizeClient(string playerId, IPEndPoint endPoint)
+    {
+        if (NetworkActorManager.IsSceneLoadingNow)
+        {
+            if (PendingSyncs.Count == 0)
+                pendingSyncsSince = UnityEngine.Time.realtimeSinceStartup;
+
+            PendingSyncs.RemoveAll(p => p.EndPoint.Equals(endPoint));
+            PendingSyncs.Add((playerId, endPoint));
+            return;
+        }
+
+        // Anything still held back from a load that just ended goes in first.
+        NetworkActorManager.RunDeferredWorldChanges(true);
+        SendWorldTo(playerId, endPoint);
+    }
+
+    private static void SendWorldTo(string playerId, IPEndPoint endPoint)
     {
         var money = SceneContext.Instance.PlayerState.GetCurrency(
             GameContext.Instance.LookupDirector._currencyList[0].Cast<ICurrency>());
@@ -53,7 +113,8 @@ internal sealed class ReSyncManager
                 p => (p.PlayerId, p.Username)),
             Money = money,
             RainbowMoney = rainbowMoney,
-            AllowCheats = Main.AllowCheats
+            AllowCheats = Main.AllowCheats,
+            Currencies = CurrencySnapshot.Collect()
         };
         Main.Server.SendToClient(approvePacket, endPoint);
 
@@ -68,9 +129,12 @@ internal sealed class ReSyncManager
         SendTreasurePodsPacket(endPoint);
         SendUpgradesPacket(endPoint);
         SendDroneResourcesPacket(endPoint);
+        SendRanchSimulationPackets(endPoint);
         SendActorsPacket(endPoint, PlayerIdGenerator.GetPlayerIDNumber(playerId));
         SendGadgetLinksPacket(endPoint);
         SendTeleporterLinksPacket(endPoint);
+        foreach (var statueLink in Patches.Slime.Ringtail.RingtailStatueSync.CreateInitialPackets())
+            Main.Server.SendToClient(statueLink, endPoint);
         SendPricesPacket(endPoint);
         SendWeatherPacket(endPoint);
         SendPuzzleSlotsPacket(endPoint);
@@ -81,16 +145,23 @@ internal sealed class ReSyncManager
         SendShopPurchasesPacket(endPoint);
         Main.Server.SendToClient(Patches.Map.NavigationMarkerSync.CreatePacket(), endPoint);
         Main.Server.SendToClient(Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket(), endPoint);
-        Main.Server.SendToClient(Patches.Labyrinth.DisruptionForecastSync.CreatePacket(), endPoint);
+        SendPrismaDisruptionPacket(endPoint);
         Main.Server.SendToClient(Patches.World.CosmeticsSync.CreateInitialPacket(), endPoint);
         Main.Server.SendToClient(Patches.Sanctuary.CaretakerSync.CreatePacket(), endPoint);
         Main.Server.SendToClient(Patches.Economy.RewardProgressSync.CreateInitialPacket(), endPoint);
         Main.Server.SendToClient(Patches.World.PhaseSiteSync.CreatePacket(), endPoint);
+        foreach (var zoneState in Patches.World.ZoneOwnership.CreateRemotePackets())
+            Main.Server.SendToClient(zoneState, endPoint);
+        Main.Server.SendToClient(Patches.World.ZoneOwnership.CreateLocalPacket(true), endPoint);
+        Main.Server.SendToClient(Patches.World.GingerSync.CreateInitialPacket(), endPoint);
+        Main.Server.SendToClient(Patches.World.InitialObjectSync.CreatePacket(), endPoint);
         SendDroneCloudPacket(endPoint);
         SendComponentsPacket(endPoint);
         SendConversationsPacket(endPoint);
         SendEventsRaisedPacket(endPoint);
         SendTornadosPacket(endPoint);
+        SendSanctuaryPackets(endPoint);
+        PlayerCosmeticsManager.SendSnapshotTo(playerId, endPoint);
 
         SrLogger.LogMessage($"Player {playerId} resynced!", $"Player {playerId} ({endPoint}) resynced!");
     }
@@ -124,6 +195,16 @@ internal sealed class ReSyncManager
 
         var clients = Main.Server.ClientManager.GetAllClients().ToList();
 
+        if (NetworkActorManager.IsSceneLoadingNow)
+        {
+            // Same as a single resync asked for during a load: sent when the load is done.
+            foreach (var client in clients)
+                SynchronizeClient(client.PlayerId, client.EndPoint);
+            return;
+        }
+
+        NetworkActorManager.RunDeferredWorldChanges(true);
+
         var gordoSlimesPacket       = CreateGordoSlimesPacket();
         var switchesPacket          = CreateSwitchesPacket();
         var plotsPacket             = CreatePlotsPacket();
@@ -143,11 +224,15 @@ internal sealed class ReSyncManager
         var shopPurchasesPacket     = CreateShopPurchasesPacket();
         var navigationMarkerPacket  = Patches.Map.NavigationMarkerSync.CreatePacket();
         var stabilizingFieldsPacket = Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket();
-        var disruptionPacket        = Patches.Labyrinth.DisruptionForecastSync.CreatePacket();
+        var disruptionPacket        = NetworkPrismaManager.CreatePacket();
         var cosmeticsPacket         = Patches.World.CosmeticsSync.CreateInitialPacket();
         var caretakerPacket         = Patches.Sanctuary.CaretakerSync.CreatePacket();
         var rewardProgressPacket    = Patches.Economy.RewardProgressSync.CreateInitialPacket();
         var phaseSitesPacket        = Patches.World.PhaseSiteSync.CreatePacket();
+        var zoneStatePackets        = Patches.World.ZoneOwnership.CreateRemotePackets();
+        var hostZonePacket          = Patches.World.ZoneOwnership.CreateLocalPacket(true);
+        var gingerPacket            = Patches.World.GingerSync.CreateInitialPacket();
+        var initialObjectsPacket    = Patches.World.InitialObjectSync.CreatePacket();
         var componentsPacket        = CreateComponentsPacket();
         var eventsRaisedPacket      = CreateEventsRaisedPacket();
 
@@ -155,6 +240,7 @@ internal sealed class ReSyncManager
             GameContext.Instance.LookupDirector._currencyList[0].Cast<ICurrency>());
         var rainbowMoney = SceneContext.Instance.PlayerState.GetCurrency(
             GameContext.Instance.LookupDirector._currencyList[1].Cast<ICurrency>());
+        var currencies = CurrencySnapshot.Collect();
 
         SrLogger.LogMessage("Resyncing all players...");
 
@@ -168,7 +254,8 @@ internal sealed class ReSyncManager
                     p => (p.PlayerId, p.Username)),
                 Money = money,
                 RainbowMoney = rainbowMoney,
-                AllowCheats = Main.AllowCheats
+                AllowCheats = Main.AllowCheats,
+                Currencies = currencies
             };
             Main.Server.SendToClient(approvePacket,         client.EndPoint);
 
@@ -191,18 +278,33 @@ internal sealed class ReSyncManager
             Main.Server.SendToClient(shopPurchasesPacket,   client.EndPoint);
             Main.Server.SendToClient(navigationMarkerPacket, client.EndPoint);
             Main.Server.SendToClient(stabilizingFieldsPacket, client.EndPoint);
-            Main.Server.SendToClient(disruptionPacket,      client.EndPoint);
+            if (disruptionPacket != null)
+                Main.Server.SendToClient(disruptionPacket,  client.EndPoint);
             Main.Server.SendToClient(cosmeticsPacket,       client.EndPoint);
             Main.Server.SendToClient(caretakerPacket,       client.EndPoint);
             Main.Server.SendToClient(rewardProgressPacket,  client.EndPoint);
             Main.Server.SendToClient(phaseSitesPacket,      client.EndPoint);
+            foreach (var zoneState in zoneStatePackets)
+                Main.Server.SendToClient(zoneState,         client.EndPoint);
+            Main.Server.SendToClient(hostZonePacket,        client.EndPoint);
+            Main.Server.SendToClient(gingerPacket,          client.EndPoint);
+            Main.Server.SendToClient(initialObjectsPacket,  client.EndPoint);
             Main.Server.SendToClient(componentsPacket,      client.EndPoint);
             Main.Server.SendToClient(eventsRaisedPacket,  client.EndPoint);
 
+            SendConversationsPacket(client.EndPoint);
             SendWeatherPacket(client.EndPoint);
+            SendDroneResourcesPacket(client.EndPoint);
+            SendRanchSimulationPackets(client.EndPoint);
             SendActorsPacket(client.EndPoint, PlayerIdGenerator.GetPlayerIDNumber(client.PlayerId));
             SendGadgetLinksPacket(client.EndPoint);
             SendTeleporterLinksPacket(client.EndPoint);
+            foreach (var statueLink in Patches.Slime.Ringtail.RingtailStatueSync.CreateInitialPackets())
+                Main.Server.SendToClient(statueLink, client.EndPoint);
+            SendDroneCloudPacket(client.EndPoint);
+            SendTornadosPacket(client.EndPoint);
+            SendSanctuaryPackets(client.EndPoint);
+            PlayerCosmeticsManager.SendSnapshotTo(client.PlayerId, client.EndPoint);
         }
 
         SrLogger.LogMessage($"Resynced {clients.Count} players!");
@@ -288,15 +390,75 @@ internal sealed class ReSyncManager
 
     private static void SendWeatherPacket(IPEndPoint client)
     {
-        var weatherRegistry = Resources.FindObjectsOfTypeAll<WeatherRegistry>().FirstOrDefault();
-        if (weatherRegistry == null || weatherRegistry._model == null)
+        var weatherRegistry = SceneContext.Instance ? SceneContext.Instance.WeatherRegistry : null;
+        if (!weatherRegistry)
+            weatherRegistry = Resources.FindObjectsOfTypeAll<WeatherRegistry>().FirstOrDefault();
+
+        if (!weatherRegistry || weatherRegistry!._zones == null)
         {
-            SrLogger.LogError("WeatherRegistry or model not found!");
+            SrLogger.LogError("WeatherRegistry not found!");
             return;
         }
 
-        var packet = WeatherPacket.CreateFromModel(weatherRegistry._model, PacketType.InitialWeather);
+        var packet = WeatherPacket.CreateFromRegistry(weatherRegistry, PacketType.InitialWeather);
         Main.Server.SendToClient(packet, client);
+    }
+
+    // Sanctuary rooms (themes, pre-placed gadgets) and sprinkle canisters. Sent after the actors,
+    // which the pre-placed gadgets refer to. Each part on its own: one that cannot be read is left
+    // out rather than breaking the join.
+    private static void SendSanctuaryPackets(IPEndPoint client)
+    {
+        try
+        {
+            Main.Server.SendToClient(NetworkSanctuaryManager.CreateInitialPacket(), client);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not send the sanctuary rooms: {ex.Message}");
+        }
+
+        try
+        {
+            Main.Server.SendToClient(NetworkSprinkleCanisterManager.CreateInitialPacket(), client);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not send the sprinkle canisters: {ex.Message}");
+        }
+    }
+
+    // How far each ranch area has been simulated in the host's world (and who simulates it), and
+    // the growth of every garden and resource spawner in the host's save. World state, so it goes
+    // before the actors. Each part on its own: one that cannot be read is left out.
+    private static void SendRanchSimulationPackets(IPEndPoint client)
+    {
+        try
+        {
+            Main.Server.SendToClient(NetworkRanchCellManager.CreateSnapshot(), client);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not send the ranch area times: {ex.Message}");
+        }
+
+        try
+        {
+            Main.Server.SendToClient(NetworkGardenManager.CreateInitialPacket(), client);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not send the resource spawners: {ex.Message}");
+        }
+
+        try
+        {
+            Main.Server.SendToClient(NetworkGardenManager.CreateOwnershipSnapshot(), client);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not send who grows each garden: {ex.Message}");
+        }
     }
 
     private static void SendPediaPacket(IPEndPoint client)
@@ -309,7 +471,11 @@ internal sealed class ReSyncManager
         var unlockedArray = Il2CppSystem.Linq.Enumerable
             .ToArray(unlocked.Cast<CppCollections.IEnumerable<PediaEntry>>());
 
-        var unlockedIDs = unlockedArray.Select(entry => entry.TryCast<PediaEntry>()?.PersistenceId).ToList();
+        // An entry that is not a PediaEntry or has no id would only be skipped on the other side.
+        var unlockedIDs = unlockedArray
+            .Select(entry => entry.TryCast<PediaEntry>()?.PersistenceId)
+            .Where(id => !string.IsNullOrEmpty(id))
+            .ToList();
 
         return new InitialPediaPacket { Entries = unlockedIDs };
     }
@@ -319,6 +485,21 @@ internal sealed class ReSyncManager
 
     private static InitialMapPacket CreateMapPacket()
     {
+        // Saves from older versions can have a zone's map areas revealed without the zone. This
+        // normally happened when the server started; anything found now also goes to the players
+        // already here (the joiner gets it in this packet).
+        foreach (var zone in SR2MP.Shared.Utils.MapEvents.RepairZonesFromRevealedAreas())
+        {
+            try
+            {
+                Main.Server.SendToAll(new MapUnlockPacket { NodeID = zone, EventKey = SR2MP.Shared.Utils.MapEvents.ZoneEventKey });
+            }
+            catch (Exception ex)
+            {
+                SrLogger.LogDebug($"Could not share repaired zone {zone}: {ex.Message}");
+            }
+        }
+
         if (!SceneContext.Instance.eventDirector._model.table.TryGetValue(MapEventKey, out var maps))
         {
             maps = new CppCollections.Dictionary<string, EventRecordModel.Entry>();
@@ -330,7 +511,11 @@ internal sealed class ReSyncManager
         foreach (var map in maps)
             mapsList.Add(map.Key);
 
-        return new InitialMapPacket { UnlockedNodes = mapsList };
+        return new InitialMapPacket
+        {
+            UnlockedNodes = mapsList,
+            UnlockedZones = SR2MP.Shared.Utils.MapEvents.Keys(SR2MP.Shared.Utils.MapEvents.ZoneEventKey)
+        };
     }
 
     private static void SendEventsRaisedPacket(IPEndPoint client)
@@ -445,6 +630,14 @@ internal sealed class ReSyncManager
     private static void SendPrismaBarriersPacket(IPEndPoint client)
         => Main.Server.SendToClient(CreatePrismaBarriersPacket(), client);
 
+    // The host's Labyrinth disruption forecast; the joiner's own save rolled a different one.
+    private static void SendPrismaDisruptionPacket(IPEndPoint client)
+    {
+        var packet = NetworkPrismaManager.CreatePacket();
+        if (packet != null)
+            Main.Server.SendToClient(packet, client);
+    }
+
     private static InitialPrismaBarriersPacket CreatePrismaBarriersPacket()
     {
         var barriersList = new List<InitialPrismaBarriersPacket.Barrier>();
@@ -502,18 +695,6 @@ internal sealed class ReSyncManager
 
         try
         {
-            foreach (var room in GameState.AllSanctuaryRooms())
-            {
-                if (string.IsNullOrEmpty(room.Key) || room.Value == null)
-                    continue;
-
-                packet.Rooms.Add(new InitialSanctuaryPacket.Room
-                {
-                    RoomId = room.Key,
-                    ThemeId = Patches.Sanctuary.SanctuarySync.GetThemeId(room.Value.GetTheme())
-                });
-            }
-
             var inventory = Patches.Sanctuary.SanctuarySync.ThemeInventory;
             if (inventory != null)
             {
@@ -545,6 +726,9 @@ internal sealed class ReSyncManager
             if (NetworkDroneManager.IsDroneModel(model))
                 continue;
 
+            if (model.ident != null && model.ident.IsPlayer)
+                continue;
+
             actorsList.Add(NetworkActorManager.CreateInitialActor(model));
         }
 
@@ -565,7 +749,41 @@ internal sealed class ReSyncManager
             WorldTime = GameState.world.worldTime
         };
 
+        // Owners first: the client applies the actors as soon as they arrive and decides right
+        // then which of them to take over.
+        SendActorOwnersPacket(client);
         Main.Server.SendToClient(actorsPacket, client);
+    }
+
+    private static void SendActorOwnersPacket(IPEndPoint client)
+    {
+        try
+        {
+            var packet = new InitialActorOwnersPacket();
+            var ownerIndices = new Dictionary<string, int>();
+
+            foreach (var (actorId, owner) in ActorManager.CollectOwners())
+            {
+                // Owners who left don't count: their actors are up for grabs.
+                if (owner != LocalID && !PlayerManager.CheckPlayerExists(owner))
+                    continue;
+
+                if (!ownerIndices.TryGetValue(owner, out var index))
+                {
+                    index = packet.Owners.Count;
+                    packet.Owners.Add(owner);
+                    ownerIndices[owner] = index;
+                }
+
+                packet.Actors.Add((actorId, index));
+            }
+
+            Main.Server.SendToClient(packet, client);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not send actor owners: {ex.Message}");
+        }
     }
 
     private static void SendGadgetLinksPacket(IPEndPoint client)
@@ -675,6 +893,29 @@ internal sealed class ReSyncManager
     private static void SendPlotsPacket(IPEndPoint client)
         => Main.Server.SendToClient(CreatePlotsPacket(), client);
 
+    private static InitialLandPlotsPacket.GardenData GardenData(LandPlotModel plot)
+    {
+        var data = new InitialLandPlotsPacket.GardenData
+        {
+            Crop = plot.resourceGrowerDefinition == null
+                ? NetworkGardenPlanting.ClearCrop
+                : NetworkActorManager.GetPersistentID(plot.resourceGrowerDefinition._primaryResourceType!)
+        };
+
+        // Unity's own null check: after the ranch unloads, gameObj is a destroyed object that is
+        // not null to C#, and reading it threw and lost every plot for the joining player.
+        var spawner = plot.gameObj ? plot.gameObj.GetComponentInChildren<SpawnResource>() : null;
+        var growth = spawner ? spawner!._model : null;
+        if (growth != null)
+        {
+            data.NextSpawnTime = growth.nextSpawnTime;
+            data.StoredWater = growth.storedWater;
+            data.NextSpawnRipens = growth.nextSpawnRipens;
+        }
+
+        return data;
+    }
+
     private static InitialLandPlotsPacket CreatePlotsPacket()
     {
         var landPlotsList = new List<InitialLandPlotsPacket.BasePlot>();
@@ -683,15 +924,7 @@ internal sealed class ReSyncManager
         {
             INetObject? data = plot.typeId switch
             {
-                LandPlot.Id.GARDEN => new InitialLandPlotsPacket.GardenData
-                {
-                    Crop = plot.resourceGrowerDefinition == null
-                        ? 9
-                        : NetworkActorManager.GetPersistentID(plot.resourceGrowerDefinition._primaryResourceType!),
-                    NextSpawnTime = plot.gameObj?.GetComponentInChildren<SpawnResource>()?._model?.nextSpawnTime ?? 0,
-                    StoredWater = plot.gameObj?.GetComponentInChildren<SpawnResource>()?._model?.storedWater ?? 0,
-                    NextSpawnRipens = plot.gameObj?.GetComponentInChildren<SpawnResource>()?._model?.nextSpawnRipens ?? false,
-                },
+                LandPlot.Id.GARDEN => GardenData(plot),
                 LandPlot.Id.POND => new InitialLandPlotsPacket.CoopPondData
                 {
                     CollectorAmmo = SerializeAmmo(plot.siloAmmo, PlortCollectorAmmo)
@@ -714,7 +947,10 @@ internal sealed class ReSyncManager
                 {
                     AutoFeederSpeed = (byte)plot.feederCycleSpeed,
                     PlortCollectorAmmo = SerializeAmmo(plot.siloAmmo, PlortCollectorAmmo),
-                    AutoFeederAmmo = SerializeAmmo(plot.siloAmmo, FeederAmmo)
+                    AutoFeederAmmo = SerializeAmmo(plot.siloAmmo, FeederAmmo),
+                    NextFeedingTime = plot.nextFeedingTime,
+                    RemainingFeedOperations = plot.remainingFeedOperations,
+                    CollectorNextTime = plot.collectorNextTime
                 },
                 _ => null
             };

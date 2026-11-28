@@ -8,10 +8,14 @@ namespace SR2MP.Patches.FX;
 [HarmonyPatch(typeof(BaseUI), nameof(BaseUI.Play))]
 internal static class OnPlayUIAudio
 {
+    // BaseUI.Play's code is shared with the gadget sound banks' PlayCue, so this also runs for
+    // those; only real UI sounds are handled.
     [HarmonyPrefix]
-    public static bool OnPlay(SECTR_AudioCue cue)
+    public static bool OnPlay(BaseUI __instance, SECTR_AudioCue cue)
     {
         if (!SceneContext.Instance)
+            return true;
+        if (!SR2MP.Shared.Utils.NativeType.Is<BaseUI>(__instance))
             return true;
         if (!FXManager.TryGetFXType(cue, out WorldFXType fxType))
             return true;

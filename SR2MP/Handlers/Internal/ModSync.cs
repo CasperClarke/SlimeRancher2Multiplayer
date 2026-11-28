@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using SR2MP.Api;
 using SR2MP.Packets;
 using SR2MP.Packets.Internal;
@@ -22,6 +22,12 @@ internal sealed class ModSyncHandler : BasePacketHandler<EmptyPacket>
                 Version = string.IsNullOrEmpty(info.Version) ? "Unknown Version" : info.Version
             };
         }
+
+        dict[ModSyncPacket.SelfVersionKey] = new ModData
+        {
+            Name = BuildInfo.Name,
+            Version = ModSyncPacket.SelfBuild
+        };
 
         var modSyncPacket = new ModSyncPacket
         {
