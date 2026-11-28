@@ -57,6 +57,37 @@ internal sealed class ManualCodeCommand : StarlightCommand
     }
 }
 
+internal sealed class KickCommand : StarlightCommand
+{
+    public override string ID => "kick";
+    public override string Usage => "kick <username>";
+
+    public override bool Execute(string[] args)
+    {
+        if (args.Length < 1)
+        {
+            SendError("You need to specify a username!");
+            return false;
+        }
+
+        if (!Main.Server.IsRunning)
+        {
+            SendError("Only the host can kick players!");
+            return false;
+        }
+
+        var kicked = Main.Server.KickPlayer(string.Join(" ", args));
+        if (kicked == null)
+        {
+            SendError("No connected player with that name!");
+            return false;
+        }
+
+        SendMessage($"Kicked {kicked}.");
+        return true;
+    }
+}
+
 internal sealed class ChatCommand : StarlightCommand
 {
     public override string ID => "chat";

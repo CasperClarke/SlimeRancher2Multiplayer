@@ -206,6 +206,45 @@ public sealed class SR2MPServer
         });
     }
 
+    /// <summary>
+    /// Disconnects a connected player, matched by username (case-insensitive) or player ID.
+    /// </summary>
+    /// <returns>The kicked player's username, or null if no connected player matched.</returns>
+    internal string? KickPlayer(string usernameOrId)
+    {
+        if (!NetworkManager.IsRunning || string.IsNullOrWhiteSpace(usernameOrId))
+            return null;
+
+        var player = PlayerManager.GetAllPlayers().Find(p =>
+            string.Equals(p.Username, usernameOrId, StringComparison.OrdinalIgnoreCase)
+            || p.PlayerId == usernameOrId);
+
+        if (player == null || player.PlayerId == PlayerId)
+            return null;
+
+        var client = ClientManager.GetAllClients().FirstOrDefault(c => c.PlayerId == player.PlayerId);
+        if (client == null)
+            return null;
+
+        SendToClient(new ChatMessagePacket
+        {
+            Username = "SYSTEM",
+            Message = "You were kicked by the host.",
+            MessageID = $"SYSTEM_KICK_{player.PlayerId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
+            MessageType = MultiplayerUI.SystemMessageClose
+        }, client.EndPoint);
+
+        // ClosePacket is unreliable, so send it a few times; the client's CloseHandler disconnects it.
+        for (var i = 0; i < 3; i++)
+            SendToClient(new ClosePacket(), client.EndPoint);
+
+        // Removing the client runs the normal leave cleanup (HandleClientRemoved) and notifies everyone else.
+        ClientManager.RemoveClient(client.EndPoint);
+
+        SrLogger.LogMessage($"Kicked {player.Username}", $"Kicked {player.Username} ({player.PlayerId}) at {client.GetClientInfo()}");
+        return player.Username;
+    }
+
     internal void Close()
     {
         if (!NetworkManager.IsRunning)

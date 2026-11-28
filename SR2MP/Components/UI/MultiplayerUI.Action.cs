@@ -132,7 +132,12 @@ internal sealed partial class MultiplayerUI
 
     public void Kick(string player)
     {
-        // TODO: Implement kick functionality
+        if (!Main.Server.IsRunning)
+            return;
+
+        var kicked = Main.Server.KickPlayer(player);
+        var message = kicked != null ? $"Kicked {kicked}." : $"No connected player named '{player}'.";
+        RegisterSystemMessage(message, $"SYSTEM_KICK_HOST_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", SystemMessageClose);
     }
 
     private static void DisableInput() =>
