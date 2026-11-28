@@ -108,6 +108,10 @@ internal enum PacketType : byte
     InitialTeleporterLinks = 113, // Server -> Client                             Low (depends on join)                 Initial teleporter links on join
     TornadoSpawn = 114,           // Server -> All Clients                        Low (depends on tornado count)        Host tornado spawn/despawn broadcast
     GordoSlimeReward = 115,       // Both Ways                                    Low                                   On a Gordo Slime's reward spawn
+    TentacleGrapple = 117,        // Both Ways                                    Low (depends on slime count)          On a slime's tentacle grabbing / releasing something
+    SanctuaryTheme = 118,         // Both Ways                                    Low (manual)                          On a decorated room changing its theme
+    SanctuaryThemeOwned = 119,    // Both Ways                                    Low (manual)                          On a room theme being unlocked
+    InitialSanctuary = 123,       // Server -> Client                             Low (depends on join)                 Room themes and unlocked themes on join
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
     ReservedCompression = 255     // Both Ways                                    Very High                             For packet compression

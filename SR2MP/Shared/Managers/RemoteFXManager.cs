@@ -1,3 +1,4 @@
+using Il2CppMonomiPark.SlimeRancher.Player.CharacterController.Abilities;
 using Starlight.Utils;
 using SR2MP.Components.FX;
 
@@ -128,6 +129,10 @@ internal sealed class RemoteFXManager
             }
         }
 
+        // Registered after the NetworkPlayerFX loop on purpose: the pulse wave is sent explicitly
+        // by OnPulseWaveStart, so its particles must not auto-send on enable.
+        RegisterPulseWaveFX();
+
         FootstepFX = AllFX["FX_Footstep"];
 
         foreach (var cue in PlayerAudioCueMap)
@@ -142,6 +147,32 @@ internal sealed class RemoteFXManager
         }
 
         SrLogger.LogMessage("RemoteFXManager initialized");
+    }
+
+    private void RegisterPulseWaveFX()
+    {
+        try
+        {
+            var pulseData = Resources.FindObjectsOfTypeAll<PulseWaveAbilityData>().FirstOrDefault(d => d);
+            if (!pulseData)
+            {
+                SrLogger.LogDebug("No PulseWaveAbilityData found, pulse wave FX will not be synced");
+                return;
+            }
+
+            if (pulseData!.PulseFx)
+                PlayerFXMap[PlayerFXType.PulseWave] = pulseData.PulseFx;
+
+            if (pulseData.PulseWaveStartCue)
+            {
+                PlayerAudioCueMap[PlayerFXType.PulseWaveSound] = pulseData.PulseWaveStartCue;
+                pulseData.PulseWaveStartCue.Spatialization = SECTR_AudioCue.Spatializations.Occludable3D;
+            }
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Failed to register pulse wave FX: {ex.Message}");
+        }
     }
 
     public bool TryGetFXType(SECTR_AudioCue cue, out PlayerFXType fxType) => TryGetFXType(cue, PlayerAudioCueMap, out fxType);

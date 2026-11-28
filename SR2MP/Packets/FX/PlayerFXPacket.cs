@@ -17,7 +17,9 @@ internal sealed class PlayerFXPacket : IPacket
         VacRunning,
         VacRunningStart,
         VacRunningEnd,
-        VacShootSound
+        VacShootSound,
+        PulseWave,
+        PulseWaveSound
     }
 
     public PlayerFXType FX;

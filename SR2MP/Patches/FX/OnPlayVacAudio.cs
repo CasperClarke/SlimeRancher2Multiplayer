@@ -15,6 +15,10 @@ internal static class OnPlayVacAudio
             return;
         }
 
+        // Sent by OnPulseWaveStart instead, so it is never sent twice.
+        if (fxType == PlayerFXType.PulseWaveSound)
+            return;
+
         var packet = new PlayerFXPacket
         {
             FX = fxType,

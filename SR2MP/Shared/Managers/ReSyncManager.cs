@@ -10,6 +10,7 @@ using SR2MP.Packets.Ammo;
 using SR2MP.Packets.Economy;
 using SR2MP.Packets.Internal;
 using SR2MP.Packets.Loading;
+using SR2MP.Packets.Sanctuary;
 using SR2MP.Packets.TreasurePod;
 using SR2MP.Packets.Utils;
 using SR2MP.Packets.World;
@@ -74,6 +75,7 @@ internal sealed class ReSyncManager
         SendPuzzleSlotsPacket(endPoint);
         SendPlortDepositorsPacket(endPoint);
         SendPrismaBarriersPacket(endPoint);
+        SendSanctuaryPacket(endPoint);
         SendDroneCloudPacket(endPoint);
         SendComponentsPacket(endPoint);
         SendConversationsPacket(endPoint);
@@ -126,6 +128,7 @@ internal sealed class ReSyncManager
         var puzzleSlotsPacket       = CreatePuzzleSlotsPacket();
         var plortDepositorsPacket   = CreatePlortDepositorsPacket();
         var prismaBarriersPacket    = CreatePrismaBarriersPacket();
+        var sanctuaryPacket         = CreateSanctuaryPacket();
         var componentsPacket        = CreateComponentsPacket();
         var eventsRaisedPacket      = CreateEventsRaisedPacket();
 
@@ -164,6 +167,7 @@ internal sealed class ReSyncManager
             Main.Server.SendToClient(puzzleSlotsPacket,     client.EndPoint);
             Main.Server.SendToClient(plortDepositorsPacket, client.EndPoint);
             Main.Server.SendToClient(prismaBarriersPacket,  client.EndPoint);
+            Main.Server.SendToClient(sanctuaryPacket,       client.EndPoint);
             Main.Server.SendToClient(componentsPacket,      client.EndPoint);
             Main.Server.SendToClient(eventsRaisedPacket,  client.EndPoint);
 
@@ -427,6 +431,46 @@ internal sealed class ReSyncManager
         }
 
         return new InitialPrismaBarriersPacket { Barriers = barriersList };
+    }
+
+    private static void SendSanctuaryPacket(IPEndPoint client)
+        => Main.Server.SendToClient(CreateSanctuaryPacket(), client);
+
+    private static InitialSanctuaryPacket CreateSanctuaryPacket()
+    {
+        var packet = new InitialSanctuaryPacket();
+
+        try
+        {
+            foreach (var room in GameState.AllSanctuaryRooms())
+            {
+                if (string.IsNullOrEmpty(room.Key) || room.Value == null)
+                    continue;
+
+                packet.Rooms.Add(new InitialSanctuaryPacket.Room
+                {
+                    RoomId = room.Key,
+                    ThemeId = Patches.Sanctuary.SanctuarySync.GetThemeId(room.Value.GetTheme())
+                });
+            }
+
+            var inventory = Patches.Sanctuary.SanctuarySync.ThemeInventory;
+            if (inventory != null)
+            {
+                foreach (var theme in inventory._ownedThemes)
+                {
+                    var themeId = Patches.Sanctuary.SanctuarySync.GetThemeId(theme);
+                    if (!string.IsNullOrEmpty(themeId))
+                        packet.OwnedThemes.Add(themeId);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Failed to collect room themes for sync: {ex.Message}");
+        }
+
+        return packet;
     }
 
     private static void SendActorsPacket(IPEndPoint client, ushort playerIndex)

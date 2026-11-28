@@ -107,6 +107,10 @@ internal partial class NetworkPlayer : MonoBehaviour
         else
         {
             PlayerMarkerTransforms[ID] = new();
+
+            if (!GetComponent<NetworkVacTrail>())
+                gameObject.AddComponent<NetworkVacTrail>();
+
             if (ActiveMapUI != null)
                 CreateMapMarker(ActiveMapUI);
         }
