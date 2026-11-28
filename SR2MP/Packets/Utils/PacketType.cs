@@ -121,6 +121,13 @@ internal enum PacketType : byte
     NavigationMarker = 130,       // Both Ways                                    Low (manual)                          On the shared map waypoint being placed or removed, and on join
     StabilizingField = 131,       // Both Ways                                    Low                                   On a randomly appearing late-game field changing, and all of them on join
     DisruptionForecast = 132,     // Server -> Client                             Low (when the host's schedule grows) A late-game area's timed-change schedule, host decides
+    RanchPalette = 133,           // Both Ways                                    Low (manual)                          On a ranch colour scheme being applied or bought
+    SlimeAppearance = 134,        // Both Ways                                    Low                                   On a slime appearance being unlocked, picked or discovered
+    InitialCosmetics = 135,       // Server -> Client                             Low (depends on join)                 Ranch colours and slime appearances on join
+    Caretaker = 136,              // Both Ways                                    Low                                   Where a late-game character stands, live and on join
+    RewardProgress = 137,         // Both Ways                                    Low (manual)                          On items being handed in toward a late-game reward
+    InitialRewardProgress = 138,  // Server -> Client                             Low (depends on join)                 Late-game reward progress on join
+    PhaseSites = 139,             // Server -> Client                             Low                                   Where phasing resources currently sit, live and on join
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
     ReservedCompression = 255     // Both Ways                                    Very High                             For packet compression

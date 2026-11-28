@@ -82,6 +82,10 @@ internal sealed class ReSyncManager
         Main.Server.SendToClient(Patches.Map.NavigationMarkerSync.CreatePacket(), endPoint);
         Main.Server.SendToClient(Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket(), endPoint);
         Main.Server.SendToClient(Patches.Labyrinth.DisruptionForecastSync.CreatePacket(), endPoint);
+        Main.Server.SendToClient(Patches.World.CosmeticsSync.CreateInitialPacket(), endPoint);
+        Main.Server.SendToClient(Patches.Sanctuary.CaretakerSync.CreatePacket(), endPoint);
+        Main.Server.SendToClient(Patches.Economy.RewardProgressSync.CreateInitialPacket(), endPoint);
+        Main.Server.SendToClient(Patches.World.PhaseSiteSync.CreatePacket(), endPoint);
         SendDroneCloudPacket(endPoint);
         SendComponentsPacket(endPoint);
         SendConversationsPacket(endPoint);
@@ -140,6 +144,10 @@ internal sealed class ReSyncManager
         var navigationMarkerPacket  = Patches.Map.NavigationMarkerSync.CreatePacket();
         var stabilizingFieldsPacket = Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket();
         var disruptionPacket        = Patches.Labyrinth.DisruptionForecastSync.CreatePacket();
+        var cosmeticsPacket         = Patches.World.CosmeticsSync.CreateInitialPacket();
+        var caretakerPacket         = Patches.Sanctuary.CaretakerSync.CreatePacket();
+        var rewardProgressPacket    = Patches.Economy.RewardProgressSync.CreateInitialPacket();
+        var phaseSitesPacket        = Patches.World.PhaseSiteSync.CreatePacket();
         var componentsPacket        = CreateComponentsPacket();
         var eventsRaisedPacket      = CreateEventsRaisedPacket();
 
@@ -184,6 +192,10 @@ internal sealed class ReSyncManager
             Main.Server.SendToClient(navigationMarkerPacket, client.EndPoint);
             Main.Server.SendToClient(stabilizingFieldsPacket, client.EndPoint);
             Main.Server.SendToClient(disruptionPacket,      client.EndPoint);
+            Main.Server.SendToClient(cosmeticsPacket,       client.EndPoint);
+            Main.Server.SendToClient(caretakerPacket,       client.EndPoint);
+            Main.Server.SendToClient(rewardProgressPacket,  client.EndPoint);
+            Main.Server.SendToClient(phaseSitesPacket,      client.EndPoint);
             Main.Server.SendToClient(componentsPacket,      client.EndPoint);
             Main.Server.SendToClient(eventsRaisedPacket,  client.EndPoint);
 
