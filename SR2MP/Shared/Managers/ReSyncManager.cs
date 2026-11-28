@@ -79,6 +79,9 @@ internal sealed class ReSyncManager
         SendSanctuaryPacket(endPoint);
         SendBlueprintsPacket(endPoint);
         SendShopPurchasesPacket(endPoint);
+        Main.Server.SendToClient(Patches.Map.NavigationMarkerSync.CreatePacket(), endPoint);
+        Main.Server.SendToClient(Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket(), endPoint);
+        Main.Server.SendToClient(Patches.Labyrinth.DisruptionForecastSync.CreatePacket(), endPoint);
         SendDroneCloudPacket(endPoint);
         SendComponentsPacket(endPoint);
         SendConversationsPacket(endPoint);
@@ -134,6 +137,9 @@ internal sealed class ReSyncManager
         var sanctuaryPacket         = CreateSanctuaryPacket();
         var blueprintsPacket        = CreateBlueprintsPacket();
         var shopPurchasesPacket     = CreateShopPurchasesPacket();
+        var navigationMarkerPacket  = Patches.Map.NavigationMarkerSync.CreatePacket();
+        var stabilizingFieldsPacket = Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket();
+        var disruptionPacket        = Patches.Labyrinth.DisruptionForecastSync.CreatePacket();
         var componentsPacket        = CreateComponentsPacket();
         var eventsRaisedPacket      = CreateEventsRaisedPacket();
 
@@ -175,6 +181,9 @@ internal sealed class ReSyncManager
             Main.Server.SendToClient(sanctuaryPacket,       client.EndPoint);
             Main.Server.SendToClient(blueprintsPacket,      client.EndPoint);
             Main.Server.SendToClient(shopPurchasesPacket,   client.EndPoint);
+            Main.Server.SendToClient(navigationMarkerPacket, client.EndPoint);
+            Main.Server.SendToClient(stabilizingFieldsPacket, client.EndPoint);
+            Main.Server.SendToClient(disruptionPacket,      client.EndPoint);
             Main.Server.SendToClient(componentsPacket,      client.EndPoint);
             Main.Server.SendToClient(eventsRaisedPacket,  client.EndPoint);
 

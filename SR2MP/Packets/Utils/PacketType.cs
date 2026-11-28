@@ -118,6 +118,9 @@ internal enum PacketType : byte
     InitialShopPurchases = 127,   // Server -> Client                             Low (depends on join)                 Shop items bought since the last restock, on join
     PlayerInventory = 128,        // Client -> Server                             Low (on vacpack change, max every 2s) A client's vacpack contents, stored by the host
     InitialPlayerInventory = 129, // Server -> Client                             Low (depends on join)                 The vacpack the host stored for a joining client
+    NavigationMarker = 130,       // Both Ways                                    Low (manual)                          On the shared map waypoint being placed or removed, and on join
+    StabilizingField = 131,       // Both Ways                                    Low                                   On a randomly appearing late-game field changing, and all of them on join
+    DisruptionForecast = 132,     // Server -> Client                             Low (when the host's schedule grows) A late-game area's timed-change schedule, host decides
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
     ReservedCompression = 255     // Both Ways                                    Very High                             For packet compression
