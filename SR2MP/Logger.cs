@@ -153,8 +153,62 @@ public static class Logger
         if (target == SrLogTarget.Sensitive)
             msgString = $"A sensitive [{level}] message was logged!";
 
-        sr2EAction?.Invoke(msgString);
+        SendToStarlight(sr2EAction, msgString);
         melonAction?.Invoke(msgString);
+    }
+
+    // Starlight's log manager is game code. Called from a background thread (the resend thread giving
+    // up on a packet, the watchdog, a client timing out) it hung the whole game for good, so from any
+    // other thread its lines wait here until the main thread passes them on.
+    private const int MaxQueuedStarlightLines = 256;
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<(Action<string> Action, string Message)> _starlightQueue = new();
+    private static int _starlightQueued;
+    private static volatile int _mainThreadId = -1;
+
+    /// <summary>
+    /// Marks the calling thread as the game's main thread. Main thread only.
+    /// </summary>
+    internal static void SetMainThread() => _mainThreadId = Environment.CurrentManagedThreadId;
+
+    private static void SendToStarlight(Action<string>? action, string message)
+    {
+        if (action == null)
+            return;
+
+        if (Environment.CurrentManagedThreadId == _mainThreadId)
+        {
+            action(message);
+            return;
+        }
+
+        // Past the cap (the main thread is stuck) the line is still in the log files and MelonLoader.
+        if (Interlocked.Increment(ref _starlightQueued) > MaxQueuedStarlightLines)
+        {
+            Interlocked.Decrement(ref _starlightQueued);
+            return;
+        }
+
+        _starlightQueue.Enqueue((action, message));
+    }
+
+    /// <summary>
+    /// Passes lines logged on other threads to Starlight. Main thread only.
+    /// </summary>
+    internal static void FlushStarlight()
+    {
+        while (_starlightQueue.TryDequeue(out var line))
+        {
+            Interlocked.Decrement(ref _starlightQueued);
+
+            try
+            {
+                line.Action(line.Message);
+            }
+            catch
+            {
+                // Still in the log files and MelonLoader.
+            }
+        }
     }
 
     /// <summary>
@@ -214,7 +268,7 @@ public static class Logger
         _logHandler.Write(FormatLocal(publicStr));
         _sensitiveLogHandler.Write(FormatLocal(sensitiveStr));
 
-        sr2EAction?.Invoke(publicStr);
+        SendToStarlight(sr2EAction, publicStr);
         melonAction?.Invoke(publicStr);
 
         string FormatLocal(string msg) => msg.StartsWith('[') ? msg : $"[{timestamp}] [{levelStr}] {msg}";

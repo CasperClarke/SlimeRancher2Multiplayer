@@ -168,7 +168,11 @@ public sealed class Main : StarlightExpansionV01
     }
 
     /// <inheritdoc/>
-    public override void OnInitialize() => LoadBundledAssemblies();
+    public override void OnInitialize()
+    {
+        SrLogger.SetMainThread();
+        LoadBundledAssemblies();
+    }
 
     internal static void SendToAllOrServer<T>(T packet) where T : IPacket
     {

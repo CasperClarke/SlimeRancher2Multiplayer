@@ -265,6 +265,10 @@ internal sealed class MainThreadDispatcher : MonoBehaviour
         Interlocked.Exchange(ref lastFrameTicks, Environment.TickCount64);
         packetsThisFrame = 0;
 
+        // Log lines from other threads reach Starlight's console here, never from those threads.
+        SrLogger.SetMainThread();
+        SrLogger.FlushStarlight();
+
         try
         {
             TrackHitches();
