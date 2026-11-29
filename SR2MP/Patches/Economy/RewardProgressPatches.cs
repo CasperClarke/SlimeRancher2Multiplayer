@@ -3,6 +3,7 @@ using Il2CppMonomiPark.SlimeRancher.DataModel;
 using Il2CppMonomiPark.SlimeRancher.Prestige;
 using SR2MP.Components.Actor;
 using SR2MP.Packets.Economy;
+using SR2MP.Shared.Managers;
 
 namespace SR2MP.Patches.Economy;
 
@@ -53,8 +54,6 @@ internal static class RewardProgressSync
     /// <summary>Call with HandlingPacket set.</summary>
     internal static void Apply(RewardProgressChange change, string rewardId, string itemId, int count)
     {
-        OnRewardPayout.LastRemoteProgress = UnityEngine.Time.time;
-
         var model = Model;
         if (model == null || string.IsNullOrEmpty(rewardId))
             return;
@@ -179,8 +178,6 @@ internal static class OnRewardCleared
 [HarmonyPatch(typeof(ResourceDepositor), nameof(ResourceDepositor.OnTriggerEnter))]
 internal static class OnRewardDeposit
 {
-    internal static float LastLocalDeposit = float.NegativeInfinity;
-
     public static bool Prefix(Collider otherCollider)
     {
         if (!Main.Server.IsRunning && !Main.Client.IsConnected)
@@ -191,8 +188,6 @@ internal static class OnRewardDeposit
             var networkActor = otherCollider ? otherCollider.GetComponentInParent<NetworkActor>() : null;
             if (networkActor && !networkActor!.LocallyOwned)
                 return false;
-
-            LastLocalDeposit = UnityEngine.Time.time;
         }
         catch (Exception ex)
         {
@@ -204,32 +199,42 @@ internal static class OnRewardDeposit
 }
 
 /// <summary>
-/// The rewards come out only where the deposit that completed them happened. Progress written from
-/// another player's packet must not pay out a second time here, also when the payout runs a little
-/// later than the packet (from an animation).
+/// A completed reward is given out by asking the host, so it pays out once even when two players
+/// complete it at the same moment. See <see cref="RewardClaimManager"/>.
+/// </summary>
+[HarmonyPatch(typeof(RewardTrackViewModel), nameof(RewardTrackViewModel.GrantReward))]
+internal static class OnRewardGrant
+{
+    public static bool Prefix(RewardTrackViewModel __instance)
+    {
+        try
+        {
+            return RewardClaimManager.OnGrant(__instance);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not ask the host about a reward: {ex.Message}");
+            return !HandlingPacket;
+        }
+    }
+}
+
+/// <summary>
+/// The rewards come out only on the game of the player who was given them: a grant that only moves
+/// this game's reward track on (another player got it) runs with HandlingPacket set.
 /// </summary>
 [HarmonyPatch(typeof(RewardsKiosk), nameof(RewardsKiosk.DispenseRewards))]
 internal static class OnRewardPayout
 {
-    private const float RemoteWindowSeconds = 10f;
-
-    internal static float LastRemoteProgress = float.NegativeInfinity;
-
     public static bool Prefix(string rewardTrackId)
     {
         if (!Main.Server.IsRunning && !Main.Client.IsConnected)
             return true;
 
-        if (HandlingPacket)
-            return false;
+        if (!HandlingPacket)
+            return true;
 
-        var now = UnityEngine.Time.time;
-        if (now - LastRemoteProgress <= RemoteWindowSeconds && LastRemoteProgress > OnRewardDeposit.LastLocalDeposit)
-        {
-            SrLogger.LogDebug($"Held back reward payout {rewardTrackId}: another player's deposit completed it");
-            return false;
-        }
-
-        return true;
+        SrLogger.LogDebug($"Held back reward payout {rewardTrackId}: another player was given it");
+        return false;
     }
 }

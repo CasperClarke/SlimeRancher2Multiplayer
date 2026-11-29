@@ -104,6 +104,7 @@ internal sealed class ModSyncAckHandler : BasePacketHandler<ModSyncPacket>
         PlayerInventoryManager.SendInitial(packet.PlayerId, clientEp!);
         ResearchDroneManager.SendInitial(packet.PlayerId, clientEp!);
         PinnedRecipeManager.SendInitial(packet.PlayerId, clientEp!);
+        RewardClaimManager.SendInitial(clientEp!);
 
         SrLogger.LogMessage(
             $"Player {packet.PlayerId} successfully connected",

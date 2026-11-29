@@ -153,6 +153,9 @@ internal enum PacketType : byte
     RadiantSlimes = 164,          // Both Ways                                    Low (on draw, catch or loss)          The shared record of rare glowing slimes: spawn draws, catches and lost ones
     ResearchDrones = 165,         // Both Ways                                    Low (on reading a log)                Research drone logs a client has read (kept per player on the host, sent back on join)
     SlimeballGoal = 166,          // Both Ways                                    Low (start, score, hoop move)         The slimeball goal toy's minigame, from the game that started, scored or moved it
+    Seesaw = 167,                 // Both Ways                                    Medium (while it tilts)               The seesaw toy's tilt, from the game running it (its rider's, otherwise the host's)
+    PinnedRecipe = 168,           // Both Ways                                    Low (on pinning)                      A client's pinned crafting recipe (kept per player on the host, sent back on join)
+    RewardClaim = 169,            // Both Ways                                    Low (on completing a reward)          Late-game reward payouts, decided by the host so one completion pays out once
     PediaPopup = 170,             // Both Ways                                    Low (on opening a pod)                A pod's blueprint notification, shown to every player, not just the one who opened it
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
