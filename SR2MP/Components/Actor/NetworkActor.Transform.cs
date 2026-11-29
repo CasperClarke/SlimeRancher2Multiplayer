@@ -58,7 +58,9 @@ internal sealed partial class NetworkActor
             transform.rotation = nextRotation;
         }
 
-        if (rigidbody)
+        // Kinematic bodies (fruit still on its tree, anything the game holds) ignore velocity, and every
+        // try logged a warning: hundreds of thousands per session, a 60 MB game log.
+        if (rigidbody && !rigidbody.isKinematic)
             rigidbody.velocity = savedVelocity;
     }
 

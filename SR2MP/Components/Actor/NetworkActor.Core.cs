@@ -362,7 +362,7 @@ internal sealed partial class NetworkActor : MonoBehaviour
             SetRigidbodyState(LocallyOwned);
             ApplyLabyrinthSimulationGate();
 
-            if (LocallyOwned && rigidbody)
+            if (LocallyOwned && rigidbody && !rigidbody.isKinematic)
                 rigidbody.velocity = savedVelocity;
 
             if (LocallyOwned)
