@@ -19,6 +19,9 @@ internal sealed class PlayerUpdatePacket : IPacket
     public int SceneGroup;
     public byte VacMode;
 
+    // Whether the player has the ranch house open. A sleep through the night waits for everyone to be there.
+    public bool InRanchHouse;
+
     public PacketType Type => PacketType.PlayerUpdate;
     public PacketReliability Reliability => PacketReliability.Ordered;
     public  NetworkChannel Channel => NetworkChannel.PlayerUpdate;
@@ -46,6 +49,8 @@ internal sealed class PlayerUpdatePacket : IPacket
 
         // Sent with every update, so the other players' vac stream never stays on after a lost packet.
         writer.WriteByte(VacMode);
+
+        writer.WriteBool(InRanchHouse);
     }
 
     public void Deserialise(PacketReader reader)
@@ -70,5 +75,7 @@ internal sealed class PlayerUpdatePacket : IPacket
         SceneGroup = reader.ReadInt();
 
         VacMode = reader.ReadByte();
+
+        InRanchHouse = reader.ReadBool();
     }
 }

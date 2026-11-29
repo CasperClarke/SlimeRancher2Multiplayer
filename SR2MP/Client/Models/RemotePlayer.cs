@@ -103,6 +103,11 @@ public sealed class RemotePlayer
     public byte VacMode { get; internal set; }
 
     /// <summary>
+    /// Whether the player has the ranch house open (where sleeping starts).
+    /// </summary>
+    public bool InRanchHouse { get; internal set; }
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="RemotePlayer"/> class.
     /// </summary>
     /// <param name="playerId">The unique identifier to assign to this player.</param>

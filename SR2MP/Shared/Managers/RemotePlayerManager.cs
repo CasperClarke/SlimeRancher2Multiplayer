@@ -83,7 +83,8 @@ public sealed class RemotePlayerManager
             Sprinting = sprinting,
             LookY = lookY,
             SceneGroup = sceneGroup,
-            VacMode = vacMode
+            VacMode = vacMode,
+            InRanchHouse = IsInRanchHouse
         };
         Main.SendToAllOrServer(updatePacket);
     }

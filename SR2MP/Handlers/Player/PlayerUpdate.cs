@@ -29,6 +29,10 @@ internal sealed class PlayerUpdateHandler : BasePacketHandler<PlayerUpdatePacket
             packet.VacMode
         );
 
+        var player = PlayerManager.GetPlayer(packet.PlayerId);
+        if (player != null)
+            player.InRanchHouse = packet.InRanchHouse;
+
         return true;
     }
 }
