@@ -18,6 +18,24 @@
     <DebugSymbols>true</DebugSymbols>
   </PropertyGroup>
 
+  <!-- The co-op build number (UTC yyyyMMddHHmm) the updater compares with its releases.
+       The release script passes its own with -p:CoopBuild=..., so the tag matches the DLL. -->
+  <PropertyGroup>
+    <CoopBuild Condition=" '$(CoopBuild)' == '' ">$([System.DateTime]::UtcNow.ToString("yyyyMMddHHmm"))</CoopBuild>
+  </PropertyGroup>
+
+  <Target Name="WriteCoopBuildInfo" BeforeTargets="BeforeCompile">
+    <PropertyGroup>
+      <CoopBuildInfoFile>$(IntermediateOutputPath)CoopBuildInfo.g.cs</CoopBuildInfoFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(CoopBuildInfoFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="// &lt;auto-generated/&gt;;internal static class CoopBuildInfo { internal const long Build = $(CoopBuild)%3B }" />
+    <ItemGroup>
+      <Compile Include="$(CoopBuildInfoFile)" />
+      <FileWrites Include="$(CoopBuildInfoFile)" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <None Remove="libraries\*" />
     <None Remove="Bundled\*" />

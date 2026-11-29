@@ -76,8 +76,9 @@ internal static class StartupCheck
                 break;
         }
 
-        Task.Run(async () => await CheckModVersionAsync());
-        StartCoroutine(QuitCoroutine());
+        // This co-op fork updates itself from its own releases. The original check compares against
+        // the upstream mod's version and closes the game when upstream moves ahead.
+        CoopUpdater.Initialize();
     }
 
     private static System.Collections.IEnumerator QuitCoroutine()
