@@ -152,6 +152,7 @@ internal enum PacketType : byte
     CheatRun = 163,               // Server -> All Clients                        Low (manual)                          A cheat every game runs its own part of
     RadiantSlimes = 164,          // Both Ways                                    Low (on draw, catch or loss)          The shared record of rare glowing slimes: spawn draws, catches and lost ones
     ResearchDrones = 165,         // Both Ways                                    Low (on reading a log)                Research drone logs a client has read (kept per player on the host, sent back on join)
+    SlimeballGoal = 166,          // Both Ways                                    Low (start, score, hoop move)         The slimeball goal toy's minigame, from the game that started, scored or moved it
     PediaPopup = 170,             // Both Ways                                    Low (on opening a pod)                A pod's blueprint notification, shown to every player, not just the one who opened it
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
