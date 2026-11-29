@@ -194,6 +194,7 @@ public sealed class SR2MPClient
             PlayerInventoryManager.ResetClient();
             ResearchDroneManager.ResetClient();
             NetworkRadiantManager.ResetClient();
+            PinnedRecipeManager.ResetClient();
 
             isConnected = true;
             MainThreadDispatcher.KeepRunningInBackground();
