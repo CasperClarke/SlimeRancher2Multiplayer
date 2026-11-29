@@ -107,5 +107,6 @@ internal sealed partial class MultiplayerUI : MonoBehaviour
         }
 
         AdjustInputValues();
+        DrawCoopUpdate();
     }
 }

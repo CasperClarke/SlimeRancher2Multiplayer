@@ -153,7 +153,7 @@ public sealed class Main : StarlightExpansionV01
         preferences.CreateEntry("save_backup_count", 10, display_name: "Save Backups To Keep (per save)");
         preferences.CreateEntry("save_backup_disable_forced", false, display_name: "Also Skip Host & Connect Backups (not recommended)");
 
-        preferences.CreateEntry("auto_update", true, display_name: "Automatic Co-op Updates");
+        preferences.CreateEntry("auto_update", true, display_name: "Check For Co-op Updates");
 
         preferences.CreateEntry("internal_setup_ui_new_new", true, is_hidden: true);
 

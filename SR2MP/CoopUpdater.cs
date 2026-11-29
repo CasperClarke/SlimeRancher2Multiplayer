@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using SR2MP.Shared.Utils;
 
@@ -8,9 +9,11 @@ namespace SR2MP;
 
 /// <summary>
 /// Keeps everyone on the same co-op build. At startup it looks for a newer build in the co-op fork's
-/// GitHub releases (tags named "coop-&lt;build&gt;" with an SR2MP.dll attached), downloads it and puts it
-/// in place of this DLL. Windows lets a loaded DLL be renamed but not overwritten, so the running one
-/// becomes SR2MP.dll.old (removed on the next start) and the new one is used after a restart.
+/// GitHub releases (tags named "coop-&lt;build&gt;" with an SR2MP.dll attached) and, if there is one,
+/// the Multiplayer UI shows a warning with an "Update DLL and restart" button (see
+/// MultiplayerUI.CoopUpdate). Nothing is downloaded until the player presses it.
+/// Windows lets a loaded DLL be renamed but not overwritten, so the running one becomes
+/// SR2MP.dll.old (removed on the next start) and the game restarts on the new one.
 /// </summary>
 internal static class CoopUpdater
 {
@@ -20,29 +23,56 @@ internal static class CoopUpdater
     private const string TagPrefix = "coop-";
     private const string AssetName = "SR2MP.dll";
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+    internal enum UpdateState
+    {
+        /// <summary>Not checked yet, checking, up to date, or the check failed: nothing to show.</summary>
+        None,
+        Available,
+        Downloading,
+        Restarting,
+        Failed,
+    }
 
-    private const uint MB_OK = 0x00000000;
-    private const uint MB_YESNO = 0x00000004;
-    private const uint MB_ICON_INFORMATION = 0x00000040;
-    private const uint MB_ICON_WARNING = 0x00000030;
-    private const int ID_YES = 6;
+    internal sealed record Release(long Build, string Tag, string DownloadUrl, string? Sha256);
+
+    private static volatile UpdateState state;
+    private static volatile Release? available;
+    private static volatile string error = string.Empty;
+    private static string dllPath = string.Empty;
+
+    internal static UpdateState State => state;
+
+    /// <summary>The newer release found at startup, if any.</summary>
+    internal static Release? Available => available;
+
+    /// <summary>Why the last update attempt failed.</summary>
+    internal static string Error => error;
 
     internal static void Initialize()
     {
         SrLogger.LogMessage($"{BuildInfo.Name} co-op build {CoopBuildInfo.Build}");
 
-        var dllPath = GetDllPath();
-        DeleteLeftovers(dllPath);
+        dllPath = GetDllPath();
+        DeleteLeftovers();
 
         if (!Main.AutoUpdate)
         {
-            SrLogger.LogMessage("Automatic updates are turned off.");
+            SrLogger.LogMessage("Checking for co-op updates is turned off.");
             return;
         }
 
-        Task.Run(() => CheckAsync(dllPath));
+        Task.Run(CheckAsync);
+    }
+
+    /// <summary>Downloads and installs the available build, then restarts the game on it.</summary>
+    internal static void StartUpdate()
+    {
+        var release = available;
+        if (release == null || state is UpdateState.Downloading or UpdateState.Restarting)
+            return;
+
+        state = UpdateState.Downloading;
+        Task.Run(() => UpdateAsync(release));
     }
 
     private static string GetDllPath()
@@ -53,7 +83,7 @@ internal static class CoopUpdater
             : Path.Combine(MelonLoader.Utils.MelonEnvironment.ModsDirectory, AssetName);
     }
 
-    private static void DeleteLeftovers(string dllPath)
+    private static void DeleteLeftovers()
     {
         foreach (var leftover in new[] { dllPath + ".old", dllPath + ".download" })
         {
@@ -69,18 +99,19 @@ internal static class CoopUpdater
         }
     }
 
-    private sealed record Release(long Build, string Tag, string DownloadUrl, string? Sha256);
+    private static HttpClient CreateClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("SR2MP-Updater", "1.0"));
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        return client;
+    }
 
-    private static async Task CheckAsync(string dllPath)
+    private static async Task CheckAsync()
     {
         try
         {
-            // ReSharper disable once ShortLivedHttpClient
-            using var client = new HttpClient();
-            client.Timeout = TimeSpan.FromSeconds(60);
-            client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("SR2MP-Updater", "1.0"));
-            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-
+            using var client = CreateClient();
             var json = await client.GetStringAsync($"https://api.github.com/repos/{Repository}/releases?per_page=30");
             var latest = FindLatest(json);
 
@@ -92,27 +123,9 @@ internal static class CoopUpdater
                 return;
             }
 
-            SrLogger.LogMessage($"Downloading co-op build {latest.Build} (this is {CoopBuildInfo.Build})...");
-            var bytes = await client.GetByteArrayAsync(latest.DownloadUrl);
-
-            if (!LooksValid(bytes, latest.Sha256, out var problem))
-            {
-                SrLogger.LogWarning($"Co-op build {latest.Build} was not installed: {problem}");
-                return;
-            }
-
-            Install(dllPath, bytes);
-            SrLogger.LogMessage($"Installed co-op build {latest.Build}; it is used after a restart.");
-
-            var answer = MessageBoxW(IntPtr.Zero,
-                $"{BuildInfo.Name} was updated to co-op build {latest.Build}.\n\n" +
-                "Restart the game to use it. Until then you can't join players on the new build.\n\n" +
-                "Close the game now?",
-                "SR2MP – Update Installed",
-                MB_YESNO | MB_ICON_INFORMATION);
-
-            if (answer == ID_YES)
-                QuitOnMainThread();
+            SrLogger.LogMessage($"Co-op build {latest.Build} is available (this is {CoopBuildInfo.Build}).");
+            available = latest;
+            state = UpdateState.Available;
         }
         catch (TaskCanceledException)
         {
@@ -124,14 +137,63 @@ internal static class CoopUpdater
         }
         catch (Exception ex)
         {
-            SrLogger.LogWarning($"Co-op update failed\n{ex}");
-
-            MessageBoxW(IntPtr.Zero,
-                $"{BuildInfo.Name} found an update but could not install it:\n{ex.Message}\n\n" +
-                $"You can download SR2MP.dll yourself from github.com/{Repository}/releases",
-                "SR2MP – Update Failed",
-                MB_OK | MB_ICON_WARNING);
+            SrLogger.LogWarning($"Co-op update check failed\n{ex}");
         }
+    }
+
+    private static async Task UpdateAsync(Release release)
+    {
+        try
+        {
+            SrLogger.LogMessage($"Downloading co-op build {release.Build}...");
+
+            byte[] bytes;
+            using (var client = CreateClient())
+                bytes = await client.GetByteArrayAsync(release.DownloadUrl);
+
+            if (!LooksValid(bytes, release.Sha256, out var problem))
+                throw new InvalidDataException(problem);
+
+            Install(bytes);
+            SrLogger.LogMessage($"Installed co-op build {release.Build}; restarting the game.");
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Co-op update failed\n{ex}");
+            error = ex switch
+            {
+                TaskCanceledException => "The download timed out.",
+                HttpRequestException => $"Network error: {ex.Message}",
+                _ => ex.Message,
+            };
+            state = UpdateState.Failed;
+            return;
+        }
+
+        state = UpdateState.Restarting;
+        MainThreadDispatcher.Instance.Enqueue(() => RestartOnMainThread(release));
+    }
+
+    // Starting a process from a background thread froze the whole game (the helper never started),
+    // so the helper is started on the main thread through the shell, as StartupCheck opens links.
+    private static void RestartOnMainThread(Release release)
+    {
+        try
+        {
+            SrLogger.LogMessage("Starting the restart helper...");
+            StartRelauncher();
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not restart the game after the update\n{ex}");
+            available = null;
+            error = $"Build {release.Build} is installed, but the game could not restart itself. Please restart it.";
+            state = UpdateState.Failed;
+            return;
+        }
+
+        SrLogger.LogMessage("Restart helper started; closing the game.");
+        Application.Quit();
     }
 
     private static Release? FindLatest(string json)
@@ -177,7 +239,7 @@ internal static class CoopUpdater
     {
         if (bytes.Length < 1024 || bytes[0] != 'M' || bytes[1] != 'Z')
         {
-            problem = "the download is not a DLL";
+            problem = "The download is not a DLL.";
             return false;
         }
 
@@ -186,7 +248,7 @@ internal static class CoopUpdater
             var actual = Convert.ToHexString(SHA256.HashData(bytes));
             if (!actual.Equals(sha256, StringComparison.OrdinalIgnoreCase))
             {
-                problem = "the download is damaged (checksum mismatch)";
+                problem = "The download is damaged (checksum mismatch).";
                 return false;
             }
         }
@@ -195,7 +257,7 @@ internal static class CoopUpdater
         return true;
     }
 
-    private static void Install(string dllPath, byte[] bytes)
+    private static void Install(byte[] bytes)
     {
         var download = dllPath + ".download";
         var old = dllPath + ".old";
@@ -215,12 +277,42 @@ internal static class CoopUpdater
         }
     }
 
-    private static void QuitOnMainThread()
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr ShellExecuteW(IntPtr hwnd, string operation, string file, string parameters, string directory, int showCmd);
+
+    private const int SW_HIDE = 0;
+
+    // How long the game gets to close by itself before the helper ends it.
+    private const int QuitTimeoutSeconds = 60;
+
+    /// <summary>
+    /// Starts a hidden helper that waits for this game process to exit and then starts the game again
+    /// with the same arguments. It inherits Steam's environment from the game, so the new game runs
+    /// under Steam without going through the Steam client again. Main thread only.
+    /// </summary>
+    private static void StartRelauncher()
     {
-        var dispatcher = MainThreadDispatcher.Instance;
-        if (dispatcher)
-            dispatcher.Enqueue(Application.Quit);
-        else
-            SrLogger.LogWarning("Could not close the game for the update; please restart it.");
+        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("The game's path is unknown.");
+        var gameId = Environment.ProcessId;
+        var argList = string.Join(",", Environment.GetCommandLineArgs().Skip(1).Select(QuotePowerShell));
+
+        var script = new StringBuilder()
+            .Append($"Wait-Process -Id {gameId} -Timeout {QuitTimeoutSeconds} -ErrorAction SilentlyContinue; ")
+            .Append($"Stop-Process -Id {gameId} -Force -ErrorAction SilentlyContinue; ")
+            .Append($"Wait-Process -Id {gameId} -ErrorAction SilentlyContinue; ")
+            .Append($"Start-Process -FilePath {QuotePowerShell(exe)} ")
+            .Append($"-WorkingDirectory {QuotePowerShell(Path.GetDirectoryName(exe)!)}")
+            .Append(argList.Length > 0 ? $" -ArgumentList {argList}" : string.Empty)
+            .ToString();
+
+        var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var parameters = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " +
+                         Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+
+        var result = ShellExecuteW(IntPtr.Zero, "open", powershell, parameters, Path.GetDirectoryName(exe)!, SW_HIDE);
+        if (result.ToInt64() <= 32)
+            throw new InvalidOperationException($"The restart helper could not be started (error {result.ToInt64()}).");
     }
+
+    private static string QuotePowerShell(string value) => "'" + value.Replace("'", "''") + "'";
 }
