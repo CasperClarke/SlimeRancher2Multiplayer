@@ -55,8 +55,9 @@ Invoke-Checked "git push" { git push $Remote "HEAD:refs/heads/$branch" }
 $build = (Get-Date).ToUniversalTime().ToString("yyyyMMddHHmm")
 $tag = "coop-$build"
 $snapshot = Join-Path ([System.IO.Path]::GetTempPath()) "sr2mp-release-$build"
-$outDir = Join-Path $root "SR2MP\bin\CoopRelease"
-$dll = Join-Path $outDir "SR2MP-$tag.dll"
+# The updater looks for an asset named exactly SR2MP.dll, so the file keeps that name.
+$outDir = Join-Path $root "SR2MP\bin\CoopRelease\$tag"
+$dll = Join-Path $outDir "SR2MP.dll"
 
 Write-Host "Building co-op build $build from a clean copy of $($sha.Substring(0, 8))..."
 Invoke-Checked "git worktree add" { git worktree add --detach $snapshot $sha }
@@ -65,7 +66,7 @@ try {
     Copy-Item (Join-Path $root "SR2MP\libraries") (Join-Path $snapshot "SR2MP\libraries") -Recurse
 
     Invoke-Checked "dotnet build" {
-        dotnet build (Join-Path $snapshot "SR2MP\SR2MP.csproj") -c Release -nologo -v q "-p:CoopBuild=$build"
+        dotnet build (Join-Path $snapshot "SR2MP\SR2MP.csproj") -c Release -nologo -v q -clp:ErrorsOnly "-p:CoopBuild=$build"
     }
 
     $built = Join-Path $snapshot "SR2MP\bin\Release\net6.0\SR2MP.dll"
@@ -83,20 +84,20 @@ if (-not $Notes) { $Notes = (git log -1 --pretty=%s) }
 
 Write-Host "Creating release $tag on $Repository..."
 Invoke-Checked "gh release create" {
-    gh release create $tag "$dll#SR2MP.dll" --repo $Repository --target $sha --title "Co-op build $build" --notes $Notes
+    gh release create $tag $dll --repo $Repository --target $sha --title "Co-op build $build" --notes $Notes
 }
 
 if (-not $SkipLocalInstall) {
     if (Get-Process SlimeRancher2 -ErrorAction SilentlyContinue) {
-        Write-Warning "The game is running, so your own Mods folder was not updated. Copy $dll there as SR2MP.dll after closing it."
+        Write-Warning "The game is running, so your own Mods folder was not updated. Copy $dll there after closing it."
     } elseif (Test-Path $ModsFolder) {
         Copy-Item $dll (Join-Path $ModsFolder "SR2MP.dll") -Force
         Write-Host "Installed the released DLL in $ModsFolder"
     } else {
-        Write-Warning "Mods folder not found at $ModsFolder; copy $dll there as SR2MP.dll yourself."
+        Write-Warning "Mods folder not found at $ModsFolder; copy $dll there yourself."
     }
 }
 
 Write-Host ""
 Write-Host "Published $tag. Players get it the next time they start the game."
-Write-Host "Released DLL (rename to SR2MP.dll to hand out manually): $dll"
+Write-Host "Released DLL (to hand out manually): $dll"
