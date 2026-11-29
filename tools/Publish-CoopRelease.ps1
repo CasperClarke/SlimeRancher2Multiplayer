@@ -28,7 +28,10 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 function Invoke-Checked([string]$what, [scriptblock]$block) {
-    & $block
+    # Windows PowerShell 5.1 turns anything a program writes to stderr (git's progress output, for
+    # one) into an error, which "Stop" would abort on. The exit code is what tells failure apart.
+    $ErrorActionPreference = "Continue"
+    & $block 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" }
 }
 
