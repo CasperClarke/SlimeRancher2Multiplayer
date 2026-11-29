@@ -8,42 +8,58 @@
 - 🟧 in progress
 - 🟥 not synced
 
-|      Feature      | Status |                                  Details about Feature                                  |
-|:-----------------:|:------:|:---------------------------------------------------------------------------------------:|
-|  Player Movement  |   🟩   |                                    Fully functional                                     |
-| Player Animations |   🟩   |                                    Fully functional                                     |
-|  Player Sound FX  |   🟩   |                                    Fully functional                                     |
-| Player Visual FX  |   🟨   |                        Vac Shockwave + Vac suction trail missing                        |
-| Player Inventory  |   🟥   |                  Not stored on the server, use the same save to rejoin                  |
-| Initial Save load |   🟩   |      Everything that is ___currently___ synchronised will be loaded on Player join      |
-|      Slimes       |   🟩   |                          Fully functional (Including Radiant)                           |
-|  Slime behaviour  |   🟨   |  Partially functional (Yolky, Dervish, Sloomber, Gold, Lucky), Tangle & Tabby missing   |
-|   Gordo Slimes    |   🟩   |                                    Fully functional                                     |
-|  Actors (Items)   |   🟩   |                                    Fully functional                                     |
-|  Resource Nodes   |   🟩   |                                    Fully functional                                     |
-|     Landplots     |   🟩   |        Fully functional (Gardens, Silos, etc. + Plort collectors & Auto-feeders)        |
-| Landplot upgrades |   🟩   |                                    Fully functional                                     |
-|      Gadgets      |   🟩   |                                    Fully functional                                     |
-|      Drones       |   🟩   |                                    Fully functional                                     |
-|     Upgrades      |   🟩   |                                    Fully functional                                     |
-|     Currency      |   🟩   |                                    Fully functional                                     |
-|   Market Prices   |   🟩   |                                    Fully functional                                     |
-|     Sprinkles     |   🟩   |                                    Fully functional                                     |
-|     Refinery      |   🟩   |                                    Fully functional                                     |
-|     World FX      |   🟩   |                                    Fully functional                                     |
-|    Slimepedia     |   🟩   |                                    Fully functional                                     |
-|        Map        |   🟩   |                 Fully functional (Including player icons & locator bar)                 |
-|  Map Expansions   |   🟩   |                                    Fully functional                                     |
-|    Teleporters    |   🟩   |                                    Fully functional                                     |
-|      Geysers      |   🟩   |                                    Fully functional                                     |
-|      Weather      |   🟩   |                                    Fully functional                                     |
-|     Lightning     |   🟩   |                                    Fully functional                                     |
-|     Tornados      |   🟩   |                                    Fully functional                                     |
-|       Time        |   🟩   |                                    Fully functional                                     |
-|  Gray Labyrinth   |   🟨   | Partially functional (Switches, Prisma Barriers, Shadow Plort Depositors, Prisma Gates) |
-|   The Sanctuary   |   🟨   |                   Partially functional (unlock via robot & sprinkles)                   |
-| NPC Conversations |   🟩   |                                    Fully functional                                     |
-|  Multiplayer API  |   🟩   |                                    Fully functional                                     |
+|       Feature       | Status |                                    Details about Feature                                    |
+|:-------------------:|:------:|:-------------------------------------------------------------------------------------------:|
+|   Player Movement   |   🟩   |                     Fully functional (position, movement & animations)                      |
+|   Player Sound FX   |   🟩   |                       Fully functional (footsteps, jetpack & landing)                       |
+|  Player Visual FX   |   🟩   |       Fully functional (vac effects, pulse wave pushes things for both, gadget mode)        |
+|  Player Inventory   |   🟩   |     Each player keeps their own vacpack, stored per save by the host & restored on join     |
+|   Player Upgrades   |   🟩   |               Vacpack & suit upgrades bought by either player count for both                |
+|  Personal Progress  |   🟩   |      Vac colour, research drone logs & pinned recipes are per player, kept by the host      |
+|   Map & Waypoint    |   🟩   |              Fully functional (player icons, locator bar, one shared waypoint)              |
+|        Chat         |   🟩   |                                      Fully functional                                       |
+|  Initial Save load  |   🟩   |        Everything that is ___currently___ synchronised will be loaded on Player join        |
+|        Time         |   🟩   |            Host's clock is used; sleeping needs every player in the ranch house             |
+|       Weather       |   🟩   |                  Fully functional (host decides the weather in every zone)                  |
+|      Lightning      |   🟩   |                                      Fully functional                                       |
+|      Tornados       |   🟩   |                                      Fully functional                                       |
+|       Geysers       |   🟩   |                                      Fully functional                                       |
+|     Zone Resets     |   🟩   |          Crates, hidden items & food patches reset by one game; crates break once           |
+|  Switches & Doors   |   🟩   |                                      Fully functional                                       |
+|   Map Expansions    |   🟩   |             Fully functional (paid once, zones & their wildlife open for both)              |
+|    Treasure Pods    |   🟩   |           Fully functional (opened & rewarded once, blueprint popup for everyone)           |
+|   Resource Nodes    |   🟩   |                 Fully functional (spawns, amounts left & moving resources)                  |
+|       Slimes        |   🟩   |         Fully functional (including Radiant, one shared record in the host's save)          |
+|   Slime behaviour   |   🟩   |    Fully functional (Yolky, Dervish, Sloomber, Ringtail, Tangle, Tabby, Gold, Lucky...)     |
+|  Wildlife spawning  |   🟩   |             One game spawns each area, so two players don't double the wildlife             |
+|    Gordo Slimes     |   🟩   |                                      Fully functional                                       |
+|   Actors (Items)    |   🟩   |                     Fully functional (including fruit growing on trees)                     |
+|        Toys         |   🟩   |                              Slimeball goal minigame & seesaw                               |
+|      Landplots      |   🟩   |          Fully functional (Gardens, Silos, etc. + Plort collectors & Auto-feeders)          |
+|  Landplot upgrades  |   🟩   |                                      Fully functional                                       |
+|   Ranch catch-up    |   🟩   |            Areas that wake up are fed & grown once for the time they were asleep            |
+|  Ranch appearance   |   🟩   |                Colour schemes & slime appearances bought & applied for both                 |
+|       Gadgets       |   🟩   |           Fully functional (including teleporters, warp depots & linked cannons)            |
+|       Drones        |   🟩   |          Fully functional (ranch & explorer drones, cloud storage, notifications)           |
+|      Currency       |   🟩   |                                      One shared wallet                                      |
+|    Market Prices    |   🟩   |                    Fully functional (host's prices, sales counted once)                     |
+|        Shop         |   🟩   |            Stock follows the shared clock, limited items can only be bought once            |
+|     Blueprints      |   🟩   |                           Gadget blueprints unlock once for both                            |
+|      Sprinkles      |   🟩   |                                      Fully functional                                       |
+|      Refinery       |   🟩   |                     Fully functional (including what crafting uses up)                      |
+|  Late-game rewards  |   🟩   |                Shared progress; the host pays out each completed reward once                |
+|      World FX       |   🟩   |                                      Fully functional                                       |
+|     Slimepedia      |   🟩   |                                      Fully functional                                       |
+|  NPC Conversations  |   🟩   |                     Fully functional (including gifts & story moments)                      |
+|     Plort Locks     |   🟩   |                   Plort locks & deposit statues fill once & open for both                   |
+|   Gray Labyrinth    |   🟨   |   Partially functional (Switches, Prisma Barriers, Shadow Plort Depositors, Prisma Gates)   |
+|    The Sanctuary    |   🟨   |                     Partially functional (unlock via robot & sprinkles)                     |
+|     Connection      |   🟩   | Build check on join, Resync button, same-network shortcut, leaves cleanly if the host drops |
+|    Save backups     |   🟩   |                      Backed up before hosting, joining & after leaving                      |
+|       Cheats        |   🟩   |                 Only when the host allows them; the host runs what is asked                 |
+|   Multiplayer API   |   🟩   |                                      Fully functional                                       |
+
+Many of the newer rows have sync code that has not all been tried with two players yet, so a 🟩 row can still misbehave in play.
 
 # ⚠ MAKE SURE TO BACK UP YOUR SAVES ⚠
 
