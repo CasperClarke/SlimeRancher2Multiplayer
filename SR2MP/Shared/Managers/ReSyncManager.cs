@@ -118,53 +118,74 @@ internal sealed class ReSyncManager
         };
         Main.Server.SendToClient(approvePacket, endPoint);
 
-        SendPlotsPacket(endPoint);
-        SendGordoSlimesPacket(endPoint);
-        SendSwitchesPacket(endPoint);
-        SendRefineryPacket(endPoint);
-        SendPediaPacket(endPoint);
-        SendMapPacket(endPoint);
-        SendAccessDoorsPacket(endPoint);
-        SendResourceNodesPacket(endPoint);
-        SendTreasurePodsPacket(endPoint);
-        SendUpgradesPacket(endPoint);
-        SendDroneResourcesPacket(endPoint);
-        SendRanchSimulationPackets(endPoint);
-        SendRadiantSlimesPacket(endPoint);
-        SendActorsPacket(endPoint, PlayerIdGenerator.GetPlayerIDNumber(playerId));
-        SendGadgetLinksPacket(endPoint);
-        SendTeleporterLinksPacket(endPoint);
-        foreach (var statueLink in Patches.Slime.Ringtail.RingtailStatueSync.CreateInitialPackets())
-            Main.Server.SendToClient(statueLink, endPoint);
-        SendPricesPacket(endPoint);
-        SendWeatherPacket(endPoint);
-        SendPuzzleSlotsPacket(endPoint);
-        SendPlortDepositorsPacket(endPoint);
-        SendPrismaBarriersPacket(endPoint);
-        SendSanctuaryPacket(endPoint);
-        SendBlueprintsPacket(endPoint);
-        SendShopPurchasesPacket(endPoint);
-        Main.Server.SendToClient(Patches.Map.NavigationMarkerSync.CreatePacket(), endPoint);
-        Main.Server.SendToClient(Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket(), endPoint);
-        SendPrismaDisruptionPacket(endPoint);
-        Main.Server.SendToClient(Patches.World.CosmeticsSync.CreateInitialPacket(), endPoint);
-        Main.Server.SendToClient(Patches.Sanctuary.CaretakerSync.CreatePacket(), endPoint);
-        Main.Server.SendToClient(Patches.Economy.RewardProgressSync.CreateInitialPacket(), endPoint);
-        Main.Server.SendToClient(Patches.World.PhaseSiteSync.CreatePacket(), endPoint);
-        foreach (var zoneState in Patches.World.ZoneOwnership.CreateRemotePackets())
-            Main.Server.SendToClient(zoneState, endPoint);
-        Main.Server.SendToClient(Patches.World.ZoneOwnership.CreateLocalPacket(true), endPoint);
-        Main.Server.SendToClient(Patches.World.GingerSync.CreateInitialPacket(), endPoint);
-        Main.Server.SendToClient(Patches.World.InitialObjectSync.CreatePacket(), endPoint);
-        SendDroneCloudPacket(endPoint);
-        SendComponentsPacket(endPoint);
-        SendConversationsPacket(endPoint);
-        SendEventsRaisedPacket(endPoint);
-        SendTornadosPacket(endPoint);
-        SendSanctuaryPackets(endPoint);
-        PlayerCosmeticsManager.SendSnapshotTo(playerId, endPoint);
+        Step("Plots", () => SendPlotsPacket(endPoint));
+        Step("GordoSlimes", () => SendGordoSlimesPacket(endPoint));
+        Step("Switches", () => SendSwitchesPacket(endPoint));
+        Step("Refinery", () => SendRefineryPacket(endPoint));
+        Step("Pedia", () => SendPediaPacket(endPoint));
+        Step("Map", () => SendMapPacket(endPoint));
+        Step("AccessDoors", () => SendAccessDoorsPacket(endPoint));
+        Step("ResourceNodes", () => SendResourceNodesPacket(endPoint));
+        Step("TreasurePods", () => SendTreasurePodsPacket(endPoint));
+        Step("Upgrades", () => SendUpgradesPacket(endPoint));
+        Step("DroneResources", () => SendDroneResourcesPacket(endPoint));
+        Step("RanchSimulation", () => SendRanchSimulationPackets(endPoint));
+        Step("RadiantSlimes", () => SendRadiantSlimesPacket(endPoint));
+        Step("Actors", () => SendActorsPacket(endPoint, PlayerIdGenerator.GetPlayerIDNumber(playerId)));
+        Step("GadgetLinks", () => SendGadgetLinksPacket(endPoint));
+        Step("TeleporterLinks", () => SendTeleporterLinksPacket(endPoint));
+        Step("RingtailStatueSync", () =>
+        {
+            foreach (var statueLink in Patches.Slime.Ringtail.RingtailStatueSync.CreateInitialPackets())
+                Main.Server.SendToClient(statueLink, endPoint);
+        });
+        Step("Prices", () => SendPricesPacket(endPoint));
+        Step("Weather", () => SendWeatherPacket(endPoint));
+        Step("PuzzleSlots", () => SendPuzzleSlotsPacket(endPoint));
+        Step("PlortDepositors", () => SendPlortDepositorsPacket(endPoint));
+        Step("PrismaBarriers", () => SendPrismaBarriersPacket(endPoint));
+        Step("Sanctuary", () => SendSanctuaryPacket(endPoint));
+        Step("Blueprints", () => SendBlueprintsPacket(endPoint));
+        Step("ShopPurchases", () => SendShopPurchasesPacket(endPoint));
+        Step("NavigationMarkerSync", () => Main.Server.SendToClient(Patches.Map.NavigationMarkerSync.CreatePacket(), endPoint));
+        Step("StabilizingFieldSync", () => Main.Server.SendToClient(Patches.Labyrinth.StabilizingFieldSync.CreateInitialPacket(), endPoint));
+        Step("PrismaDisruption", () => SendPrismaDisruptionPacket(endPoint));
+        Step("CosmeticsSync", () => Main.Server.SendToClient(Patches.World.CosmeticsSync.CreateInitialPacket(), endPoint));
+        Step("CaretakerSync", () => Main.Server.SendToClient(Patches.Sanctuary.CaretakerSync.CreatePacket(), endPoint));
+        Step("RewardProgressSync", () => Main.Server.SendToClient(Patches.Economy.RewardProgressSync.CreateInitialPacket(), endPoint));
+        Step("PhaseSiteSync", () => Main.Server.SendToClient(Patches.World.PhaseSiteSync.CreatePacket(), endPoint));
+        Step("ZoneOwnership", () =>
+        {
+            foreach (var zoneState in Patches.World.ZoneOwnership.CreateRemotePackets())
+                Main.Server.SendToClient(zoneState, endPoint);
+        });
+        Step("HostZone", () => Main.Server.SendToClient(Patches.World.ZoneOwnership.CreateLocalPacket(true), endPoint));
+        Step("GingerSync", () => Main.Server.SendToClient(Patches.World.GingerSync.CreateInitialPacket(), endPoint));
+        Step("InitialObjectSync", () => Main.Server.SendToClient(Patches.World.InitialObjectSync.CreatePacket(), endPoint));
+        Step("DroneCloud", () => SendDroneCloudPacket(endPoint));
+        Step("Components", () => SendComponentsPacket(endPoint));
+        Step("Conversations", () => SendConversationsPacket(endPoint));
+        Step("EventsRaised", () => SendEventsRaisedPacket(endPoint));
+        Step("Tornados", () => SendTornadosPacket(endPoint));
+        Step("SanctuaryDetails", () => SendSanctuaryPackets(endPoint));
+        Step("PlayerCosmeticsManager", () => PlayerCosmeticsManager.SendSnapshotTo(playerId, endPoint));
 
         SrLogger.LogMessage($"Player {playerId} resynced!", $"Player {playerId} ({endPoint}) resynced!");
+
+        // One part of the world that could not be sent (a game object gone in the meantime) used to
+        // stop everything after it, so the player played on with half a world. Now only that part
+        // is missing, and the log says which.
+        void Step(string what, Action send)
+        {
+            try
+            {
+                send();
+            }
+            catch (Exception ex)
+            {
+                SrLogger.LogError($"Could not send the {what} to {playerId}, the rest of the world is still sent: {ex}");
+            }
+        }
     }
 
     public void RequestResync()

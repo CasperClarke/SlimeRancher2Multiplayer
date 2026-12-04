@@ -116,8 +116,11 @@ internal sealed class MainThreadDispatcher : MonoBehaviour
 
                 reportedFor = stalled;
 
+                // "is not null", never "!= null": Unity's != asks the game, and a thread that asks the
+                // game anything is stopped along with it by the game's garbage collector. A host
+                // froze for good in the game's asset unloading and this report never came.
                 var instance = Instance;
-                var queued = instance != null
+                var queued = instance is not null
                     ? $"{instance.actionQueue.Count} actions, {instance.clientPacketQueue.Count} client and {instance.serverPacketQueue.Count} server packets waiting"
                     : "no dispatcher";
 

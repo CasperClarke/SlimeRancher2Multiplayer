@@ -7,19 +7,36 @@ internal static class NetworkConversationManager
 {
     private static Dictionary<string, FixedConversation>? conversationsByName;
 
+    // Some of the conversations found are unloaded later (back to the main menu and into the world
+    // again). Asking a destroyed one for anything threw, and on a join that stopped the world data
+    // halfway, so the player who joined missed everything sent after the conversations.
     private static Dictionary<string, FixedConversation> ConversationsByName
     {
         get
         {
-            if (conversationsByName != null)
+            if (conversationsByName != null && AllAlive(conversationsByName))
                 return conversationsByName;
 
             conversationsByName = new Dictionary<string, FixedConversation>();
             foreach (var conversation in Resources.FindObjectsOfTypeAll<FixedConversation>())
-                conversationsByName[conversation.name] = conversation;
+            {
+                if (conversation)
+                    conversationsByName[conversation.name] = conversation;
+            }
 
             return conversationsByName;
         }
+    }
+
+    private static bool AllAlive(Dictionary<string, FixedConversation> conversations)
+    {
+        foreach (var conversation in conversations.Values)
+        {
+            if (!conversation)
+                return false;
+        }
+
+        return true;
     }
 
     private static FixedConversation? FindConversation(string name)
@@ -43,9 +60,9 @@ internal static class NetworkConversationManager
     {
         var names = new List<string?>();
 
-        foreach (var conversation in ConversationsByName.Values)
-            if (conversation.HasBeenPlayed())
-                names.Add(conversation.name);
+        foreach (var (name, conversation) in ConversationsByName)
+            if (conversation && conversation.HasBeenPlayed())
+                names.Add(name);
 
         return names;
     }
