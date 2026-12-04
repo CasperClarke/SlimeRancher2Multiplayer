@@ -85,7 +85,10 @@ internal partial class NetworkPlayer : MonoBehaviour
         
         var nameLabel = GetCompassLabel(0);
         if (nameLabel != null)
+        {
+            FitCompassNameLabel(nameLabel);
             nameLabel.SetText(username);
+        }
     }
 
     [UsedImplicitly]

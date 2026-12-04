@@ -18,7 +18,31 @@ internal partial class NetworkPlayer
     private PlayerMapMarker? mapMarker;
     private PlayerMapMarkerSource? mapMarkerSource;
 
-    internal void SetCompassRenderInstance(GameObject instance) => compassRender = instance;
+    internal void SetCompassRenderInstance(GameObject instance)
+    {
+        compassRender = instance;
+
+        var nameLabel = GetCompassLabel(0);
+        if (nameLabel != null)
+            FitCompassNameLabel(nameLabel);
+    }
+
+    // A long name wrapped onto a second line, over the distance under it. The name now stays on
+    // one line: it shrinks to fit this width, and past the smallest size it is cut short with "...".
+    private const float CompassNameWidth = 260f;
+    private const float CompassNameHeight = 60f;
+    private const float CompassNameMaxSize = 36f;
+    private const float CompassNameMinSize = 16f;
+
+    internal static void FitCompassNameLabel(TextMeshProUGUI label)
+    {
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.fontSizeMax = CompassNameMaxSize;
+        label.fontSizeMin = CompassNameMinSize;
+        label.enableAutoSizing = true;
+        label.rectTransform.sizeDelta = new Vector2(CompassNameWidth, CompassNameHeight);
+    }
 
     private void SetupMarker()
     {

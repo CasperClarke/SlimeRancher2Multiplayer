@@ -436,8 +436,7 @@ public sealed class Main : StarlightExpansionV01
         var gui = label.AddComponent<TextMeshProUGUI>();
         gui.alignment = TextAlignmentOptions.Center;
         gui.font = GetFont("Runsell Type - HemispheresCaps2 (Latin)");
-        gui.overflowMode = TextOverflowModes.Overflow;
-        gui.enableWordWrapping = false;
+        NetworkPlayer.FitCompassNameLabel(gui);
 
         var distanceLabel = new GameObject("DistanceLabel")
         {
