@@ -1,6 +1,20 @@
-# Slime Rancher 2 Multiplayer Mod - <a href="https://discord.com/invite/a7wfBw5feU" target="_blank" rel="noopener noreferrer">Join our Discord</a>
+# Slime Rancher 2 Multiplayer Mod (co-op fork)
 
-### You can also get the mod on <a href="https://www.nexusmods.com/slimerancher2/mods/118" target="_blank" rel="noopener noreferrer">NexusMods</a>
+> **This is a fork.** It is based on [Ranching Together](https://github.com/pyeight/SlimeRancher2Multiplayer),
+> the original Slime Rancher 2 multiplayer mod by pyeight and its contributors, and brings in many of the changes
+> from [Ryuiku's fork](https://github.com/Ryuiku/SlimeRancher2Multiplayer). On top of those it adds more sync
+> and connection fixes for co-op play, on the `local-coop` branch.
+>
+> - Builds of this fork are published as [releases](https://github.com/CasperClarke/SlimeRancher2Multiplayer/releases)
+>   named `coop-<build>`. The mod tells you in game when a newer one is out.
+> - Players can only join each other on the exact same build. A game running the original mod
+>   (from NexusMods or the original project's Discord) can't play with a game running this fork.
+> - Please report problems with this fork here, not to the original project.
+>   Fork maintainer: [CasperClarke](https://github.com/CasperClarke).
+>
+> The Discord and NexusMods links further down belong to the original project:
+> <a href="https://discord.com/invite/a7wfBw5feU" target="_blank" rel="noopener noreferrer">its Discord</a> and
+> <a href="https://www.nexusmods.com/slimerancher2/mods/118" target="_blank" rel="noopener noreferrer">its NexusMods page</a>.
 
 **LEGEND:**
 - 🟩 fully synced
@@ -114,7 +128,8 @@ Only the backed up save's files are overwritten, your other saves are left alone
 ## Installation
 1. Download and run the [MelonLoader Installer](https://github.com/LavaGang/MelonLoader/releases/download/v0.7.1/MelonLoader.Installer.exe) and install **MelonLoader 0.7.3** onto Slime Rancher 2.
 2. Download [Starlight 4.0.3](https://github.com/ThatFinnDev/Starlight/releases/download/v4.0.3/Starlight.dll) and put `Starlight.dll` into the `Mods` folder of your game install.
-3. Download `Ranching Together` from [Nexusmods](https://www.nexusmods.com/slimerancher2/mods/118) or our [Discord Server](https://discord.com/invite/a7wfBw5feU) and put it into the `Mods` folder.
+3. Download `SR2MP.dll` from the [latest co-op release](https://github.com/CasperClarke/SlimeRancher2Multiplayer/releases/latest) of this fork and put it into the `Mods` folder.
+   (The original `Ranching Together` is on [Nexusmods](https://www.nexusmods.com/slimerancher2/mods/118) and its [Discord Server](https://discord.com/invite/a7wfBw5feU), but it can't play with this fork's builds.)
 4. Launch the game, the multiplayer menu appears on the main menu screen.
 5. Configure the settings in the first time settings screen.
 
@@ -196,6 +211,8 @@ If you are unsure whether a feature fits or a practise is good, you can ask on t
 
 ## Acknowledgements
 Special thanks to:
+- [pyeight](https://github.com/pyeight) and the Ranching Together contributors, for the [original mod](https://github.com/pyeight/SlimeRancher2Multiplayer) this fork is based on
+- [Ryuiku](https://github.com/Ryuiku), for the [fork](https://github.com/Ryuiku/SlimeRancher2Multiplayer) whose changes this one brings in
 - [ThatFinn](https://github.com/ThatFinnDev) for developing and maintaining their [Starlight Core Essentials Mod](https://github.com/ThatFinnDev/Starlight)
 - [Lachee](https://github.com/Lachee/) for developing and maintaining their [Discord RPC C# library](https://github.com/Lachee/discord-rpc-csharp)
 - Each and every one of you for supporting us!
