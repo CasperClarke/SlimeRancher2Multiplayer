@@ -70,7 +70,13 @@ public sealed class SR2MPClient
     // action that belongs to an older connection compares it and does nothing.
     private int connectionGeneration;
 
+    // Set when an error message already says why this connection ended, so leaving does not add
+    // "You disconnected from the world!" after it. Cleared for every new connection.
     private bool shownConnectionError;
+
+    // Windows reports a "port unreachable" reply to anything this game sent as a connection reset
+    // (10054) on the next receive. Once in the world, one of those is not a lost connection.
+    private long lastConnectionResetLog;
     private bool subscribedToQuitting;
 
     private readonly ClientPacketManager packetManager;
@@ -160,6 +166,8 @@ public sealed class SR2MPClient
             var generation = Interlocked.Increment(ref connectionGeneration);
             var parsedIp = IPAddress.Parse(serverIp);
             heardFromHostThisAttempt = false;
+            shownConnectionError = false;
+            lastConnectionResetLog = 0;
 
             if (parsedIp.AddressFamily == AddressFamily.InterNetworkV6)
             {
@@ -564,22 +572,45 @@ public sealed class SR2MPClient
                     if (!connectionAcknowledged && TryStartFallback(generation, "refused the connection"))
                         break;
 
+                    // In the world, a connection reset is one stray "port unreachable" reply (a router
+                    // hiccup, or the host's game closing). It used to drop the player on the spot with
+                    // nothing shown, and their game carried on alone. Staying is safe: if the host
+                    // really is gone, the silence check leaves after 30 s and says why.
+                    if (ex.ErrorCode == 10054 && connectionAcknowledged)
+                    {
+                        var now = Environment.TickCount64;
+                        if (now - lastConnectionResetLog > 60_000)
+                        {
+                            lastConnectionResetLog = now;
+                            SrLogger.LogWarning("The network reported the host as unreachable (10054); staying connected while the host still answers.");
+                        }
+
+                        continue;
+                    }
+
                     // This prevents WSAEINTR from logging, this is correct
                     if (ex.ErrorCode is not 10004 and not 10054)
                     {
                         SrLogger.LogError($"ReceiveLoop error: Socket Exception:{ex.ErrorCode}\n{ex}");
                     }
 
-                    if (ex.ErrorCode == 10054 && !shownConnectionError)
+                    string reason;
+                    if (ex.ErrorCode == 10054)
                     {
                         SrLogger.LogError("The server is not running!\n" +
                                           "If the server is running, there is something wrong with PlayIt or your tunnel service.\n" +
                                           "If this is not the case, check your firewall settings");
-                        shownConnectionError = true;
+                        reason = "Could not join the world: the host's game did not take the connection. Check that it is hosting, and its firewall or tunnel.";
+                    }
+                    else
+                    {
+                        reason = connectionAcknowledged
+                            ? $"Lost the connection to the host (network error {ex.ErrorCode}). You left the world; join again to get it back."
+                            : $"Could not join the world (network error {ex.ErrorCode}). Check the MelonLoader console for details.";
                     }
 
-                    MultiplayerUI.Instance.RegisterSystemMessage("Could not join the world, check the MelonLoader console for details", $"SYSTEM_JOIN_10054_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", MultiplayerUI.SystemMessageClose);
-                    DisconnectOnMainThread(generation, null);
+                    shownConnectionError = true;
+                    DisconnectOnMainThread(generation, reason);
                     break;
                 }
                 catch (ObjectDisposedException)

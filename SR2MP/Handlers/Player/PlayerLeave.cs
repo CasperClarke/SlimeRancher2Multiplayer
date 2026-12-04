@@ -37,6 +37,11 @@ internal sealed class ClientPlayerLeaveHandler : BasePlayerLeaveHandler
             return false;
         }
 
+        // The chat can be closed; someone leaving is also shown in a banner for a moment.
+        var username = PlayerManager.GetPlayer(packet.PlayerId)?.Username;
+        if (!string.IsNullOrEmpty(username))
+            MultiplayerUI.ShowConnectionAlert("player_" + packet.PlayerId, $"{username} left the world.", false, 8);
+
         RemovePlayerData(packet.PlayerId);
         return true;
     }
@@ -85,6 +90,9 @@ internal sealed class ServerPlayerLeaveHandler : BasePlayerLeaveHandler
             };
 
             Main.Server.SendToAll(leaveChatPacket);
+
+            // The chat can be closed; someone leaving is also shown in a banner for a moment.
+            MultiplayerUI.ShowConnectionAlert("player_" + playerId, $"{leaveUsername} left the world.", false, 8);
             MultiplayerUI.Instance.RegisterSystemMessage($"{leaveUsername} left the world!", $"SYSTEM_LEAVE_HOST_{playerId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", MultiplayerUI.SystemMessageDisconnect);
         }
         else

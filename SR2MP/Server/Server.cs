@@ -349,8 +349,6 @@ public sealed class SR2MPServer
         var playerId = client.PlayerId;
         var reason = client.RemovalReason;
 
-        MultiplayerUI.ClearConnectionAlert(AlertKey(client));
-
         var player = PlayerManager.GetPlayer(playerId);
         if (player == null)
         {
@@ -384,9 +382,9 @@ public sealed class SR2MPServer
 
         SrLogger.LogMessage(reason == null ? $"Player {playerId} left the server" : $"Player {playerId} was disconnected: {reason}");
 
-        // The chat can be closed; a lost connection is also shown in a banner for a while.
-        if (reason != null)
-            MultiplayerUI.ShowConnectionAlert(AlertKey(client), leaveText, false, 15);
+        // The chat can be closed, so this is also shown in a banner (replacing any "not answering"
+        // one), for longer when the connection was lost.
+        MultiplayerUI.ShowConnectionAlert(AlertKey(client), leaveText, false, reason != null ? 15 : 8);
 
         var leaveChatPacket = new ChatMessagePacket
         {
@@ -477,6 +475,7 @@ public sealed class SR2MPServer
         SendToAll(closeChatMessage);
 
         MultiplayerUI.Instance.ClearChatMessages();
+        MultiplayerUI.ClearConnectionAlerts();
         MultiplayerUI.Instance.RegisterSystemMessage("You closed the server!", $"SYSTEM_CLOSE_SERVER_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", MultiplayerUI.SystemMessageClose);
 
         try

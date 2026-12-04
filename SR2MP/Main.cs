@@ -272,6 +272,8 @@ public sealed class Main : StarlightExpansionV01
                     {
                         SrLogger.LogWarning("Back at the main menu while connected: disconnecting.");
                         Client.Disconnect();
+                        SR2MP.Components.UI.MultiplayerUI.ShowConnectionAlert(SR2MP.Client.SR2MPClient.HostClosedAlert,
+                            "The game went back to the main menu, so you left the world.", false, 15);
                     }
                 }
                 catch (Exception ex)
