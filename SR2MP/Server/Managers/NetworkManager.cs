@@ -16,6 +16,9 @@ internal sealed class NetworkManager
 
     public event Action<byte[], int, IPEndPoint>? OnDataReceived;
 
+    /// <summary>Reliable packets to a player were given up on. Raised on the resend thread.</summary>
+    public event Action<IPEndPoint, int>? PacketsGivenUp;
+
     public bool IsRunning => isRunning;
 
     public void Start(int port, bool enableIPv6 = true)
@@ -46,6 +49,7 @@ internal sealed class NetworkManager
             udpClient.Client.ReceiveTimeout = 0;
 
             reliabilityManager = new ReliabilityManager(SendRaw);
+            reliabilityManager.PacketsGivenUp += (endPoint, count) => PacketsGivenUp?.Invoke(endPoint, count);
             reliabilityManager.Start();
 
             isRunning = true;
@@ -178,6 +182,9 @@ internal sealed class NetworkManager
 
     public void HandleAck(IPEndPoint sender, ushort packetId, byte packetType, ushort chunkIndex)
         => reliabilityManager?.HandleAck(sender, packetId, packetType, chunkIndex);
+
+    /// <summary>When this player last acknowledged anything (<see cref="Environment.TickCount64"/>), 0 if never.</summary>
+    public long LastAckTicks(IPEndPoint endPoint) => reliabilityManager?.LastAckTicks(endPoint) ?? 0;
 
     public bool ShouldProcessOrderedPacket(IPEndPoint sender, ushort sequenceNumber, byte packetType,
         NetworkChannel channel, PacketReliability reliability, Action? processAction = null)

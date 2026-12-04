@@ -63,6 +63,7 @@ public sealed class SR2MPServer
 
         NetworkManager.OnDataReceived += OnDataReceived;
         ClientManager.OnClientRemoved += OnClientRemoved;
+        NetworkManager.PacketsGivenUp += OnPacketsGivenUp;
     }
 
     internal void Start(int port, bool enableIPv6)
@@ -103,6 +104,7 @@ public sealed class SR2MPServer
             SR2MP.Shared.Managers.NetworkDroneManager.ClearPrograms();
             SR2MP.Shared.Managers.NetworkTornadoManager.RegisterExisting();
             MainThreadDispatcher.KeepRunningInBackground();
+            MultiplayerUI.ClearConnectionAlerts();
             InvokeServerStarted();
             MultiplayerUI.Instance.RegisterSystemMessage(
                 "The world is now open to others!",
@@ -144,6 +146,15 @@ public sealed class SR2MPServer
 
         ClientManager.RemoveTimedOutClients();
 
+        try
+        {
+            CheckStalledClients();
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not check players who stopped answering: {ex.Message}");
+        }
+
         // Sent from this timer, not the main thread, so players still hear from the host while it
         // loads a zone. Not sent once this game has been stuck for a long time: its players then
         // stop hearing from it and leave the world (after 30 s) instead of waiting on a hung host.
@@ -163,6 +174,128 @@ public sealed class SR2MPServer
         {
             SrLogger.LogDebug($"Could not send the heartbeat: {ex.Message}");
         }
+    }
+
+    // A player whose game kept sending but stopped acknowledging what the host sent stayed in the
+    // world with nothing shown: the host gave up on those packets and their world quietly drifted
+    // away from everyone else's. Such a player is now shown in a banner, sent the whole world again
+    // once their game answers, and disconnected (with the reason) if it does not answer for long.
+    private const int GiveUpSeconds = 20;
+    private const int StalledDropSeconds = 60;
+
+    private static string AlertKey(ClientInfo client) => "player_" + client.PlayerId;
+
+    private static string NameOf(ClientInfo client)
+        => PlayerManager.GetPlayer(client.PlayerId)?.Username is { Length: > 0 } name ? name : client.GetClientInfo();
+
+    // On the resend thread.
+    private void OnPacketsGivenUp(IPEndPoint endPoint, int count)
+    {
+        if (!ClientManager.TryGetClient(endPoint, out var client) || client == null)
+            return;
+
+        Interlocked.Add(ref client.LostPackets, count);
+
+        // The packets were given up after GiveUpSeconds without an answer.
+        var since = Environment.TickCount64 - GiveUpSeconds * 1000L;
+        if (Interlocked.CompareExchange(ref client.StalledSinceTicks, since, 0) != 0)
+            return;
+
+        var name = NameOf(client);
+        SrLogger.LogWarning($"{name} stopped acknowledging packets ({count} given up); their world is missing changes until they answer again",
+            $"{name} ({client.PlayerId}, {endPoint}) stopped acknowledging packets ({count} given up)");
+
+        MultiplayerUI.ShowConnectionAlert(AlertKey(client),
+            $"{name}'s game has not answered for {{s}} s. Their world is missing changes: it is sent again when they answer, or they are disconnected.",
+            true, 0, since);
+    }
+
+    // On the timeout timer.
+    private void CheckStalledClients()
+    {
+        var now = Environment.TickCount64;
+
+        foreach (var client in ClientManager.GetAllClients().ToList())
+        {
+            var since = Interlocked.Read(ref client.StalledSinceTicks);
+            if (since == 0)
+                continue;
+
+            // An acknowledgement after the give-up: their game is answering again.
+            if (NetworkManager.LastAckTicks(client.EndPoint) > since + GiveUpSeconds * 1000L)
+            {
+                RecoverStalledClient(client);
+                continue;
+            }
+
+            if (now - since >= StalledDropSeconds * 1000L)
+            {
+                DropStalledClient(client, (now - since) / 1000);
+                continue;
+            }
+
+            // Something reliable to acknowledge, so a game that is back answers even when the
+            // host has nothing else to send it.
+            SendToClient(new EmptyPacket
+            {
+                Type = PacketType.HeartbeatAck,
+                Reliability = PacketReliability.Reliable,
+                Channel = NetworkChannel.Default
+            }, client.EndPoint);
+        }
+    }
+
+    private void RecoverStalledClient(ClientInfo client)
+    {
+        Interlocked.Exchange(ref client.StalledSinceTicks, 0);
+        var lost = Interlocked.Exchange(ref client.LostPackets, 0);
+
+        var name = NameOf(client);
+        SrLogger.LogMessage($"{name} is answering again after {lost} lost packets; sending them the world again",
+            $"{name} ({client.PlayerId}) is answering again after {lost} lost packets; resyncing");
+
+        MultiplayerUI.ShowConnectionAlert(AlertKey(client), $"{name}'s game is answering again; sending them the world.", true, 8);
+
+        MainThreadDispatcher.Instance.Enqueue(() =>
+        {
+            if (!ClientManager.TryGetClient(client.EndPoint, out _))
+                return;
+
+            Interlocked.Exchange(ref client.AutoResyncedTicks, Environment.TickCount64);
+            ReSyncManager.MarkResynced(client.EndPoint);
+            ReSyncManager.SynchronizeClient(client.PlayerId, client.EndPoint);
+
+            SendToClient(new ChatMessagePacket
+            {
+                Username = "SYSTEM",
+                Message = "Your game stopped answering the host for a while and missed changes, so it was sent the world again.",
+                MessageID = $"SYSTEM_STALL_RESYNC_{client.PlayerId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
+                MessageType = MultiplayerUI.SystemMessageConnect
+            }, client.EndPoint);
+
+            MultiplayerUI.Instance.RegisterSystemMessage(
+                $"{name} stopped answering for a while; they were sent the world again.",
+                $"SYSTEM_STALL_RESYNC_HOST_{client.PlayerId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
+                MultiplayerUI.SystemMessageConnect);
+        });
+    }
+
+    private void DropStalledClient(ClientInfo client, long seconds)
+    {
+        client.RemovalReason ??= $"their game did not acknowledge anything for {seconds} seconds";
+
+        SendToClient(new ChatMessagePacket
+        {
+            Username = "SYSTEM",
+            Message = $"Your game did not answer the host for {seconds} seconds, so you were disconnected. Join again to get the world back.",
+            MessageID = $"SYSTEM_STALL_DROP_{client.PlayerId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
+            MessageType = MultiplayerUI.SystemMessageClose
+        }, client.EndPoint);
+
+        for (var i = 0; i < 3; i++)
+            SendToClient(new ClosePacket(), client.EndPoint);
+
+        ClientManager.RemoveClient(client.EndPoint);
     }
 
     private void OnDataReceived(byte[] data, int receivedBytes, IPEndPoint clientEp)
@@ -214,7 +347,10 @@ public sealed class SR2MPServer
         }
 
         var playerId = client.PlayerId;
-        
+        var reason = client.RemovalReason;
+
+        MultiplayerUI.ClearConnectionAlert(AlertKey(client));
+
         var player = PlayerManager.GetPlayer(playerId);
         if (player == null)
         {
@@ -242,19 +378,27 @@ public sealed class SR2MPServer
 
         SendToAll(leavePacket);
 
-        SrLogger.LogMessage($"Player {playerId} left the server");
+        var leaveText = reason == null
+            ? $"{player.Username} left the world!"
+            : $"Lost the connection to {player.Username}: {reason}.";
+
+        SrLogger.LogMessage(reason == null ? $"Player {playerId} left the server" : $"Player {playerId} was disconnected: {reason}");
+
+        // The chat can be closed; a lost connection is also shown in a banner for a while.
+        if (reason != null)
+            MultiplayerUI.ShowConnectionAlert(AlertKey(client), leaveText, false, 15);
 
         var leaveChatPacket = new ChatMessagePacket
         {
             Username = "SYSTEM",
-            Message = $"{player.Username} left the world!",
+            Message = leaveText,
             MessageID = $"SYSTEM_LEAVE_{playerId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
             MessageType = MultiplayerUI.SystemMessageDisconnect
         };
         SendToAll(leaveChatPacket);
 
         MultiplayerUI.Instance.RegisterSystemMessage(
-            $"{player.Username} left the world!",
+            leaveText,
             $"SYSTEM_LEAVE_HOST_{playerId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
             MultiplayerUI.SystemMessageDisconnect
         );

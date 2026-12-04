@@ -6,6 +6,7 @@ using SR2MP.Api;
 using SR2MP.Client.Managers;
 using SR2MP.Client.Models;
 using SR2MP.Components.UI;
+using SR2MP.Packets;
 using SR2MP.Packets.Api;
 using SR2MP.Packets.Internal;
 using SR2MP.Packets.Player;
@@ -37,6 +38,17 @@ public sealed class SR2MPClient
     private Timer? hostSilenceTimer;
     private long lastHeardFromHost;
     private const int HostSilenceSeconds = 30;
+
+    // The host's packets kept coming, but it stopped acknowledging this game's: everything done here
+    // was lost on the way and the worlds drifted apart with nothing shown. Set (TickCount64, when
+    // it started) once packets to the host are given up on; cleared when it answers again.
+    private long hostStalledSince;
+    private const int GiveUpSeconds = 20;
+    private const int HostStalledLeaveSeconds = 60;
+    private const int HostSilenceAlertSeconds = 10;
+    private const string HostSilentAlert = "host_silent";
+    private const string HostStalledAlert = "host_stalled";
+    internal const string HostClosedAlert = "host_closed";
     internal const int LanConnectionTimeoutSeconds = 4;
 
     /// <summary>
@@ -187,7 +199,10 @@ public sealed class SR2MPClient
             PlayerId = PlayerIdGenerator.GeneratePersistentPlayerId();
 
             reliabilityManager = new ReliabilityManager(SendRaw);
+            reliabilityManager.PacketsGivenUp += (_, count) => OnHostGaveUp(generation, count);
             reliabilityManager.Start();
+            Interlocked.Exchange(ref hostStalledSince, 0);
+            MultiplayerUI.ClearConnectionAlerts();
 
             packetManager.RegisterHandlers(Main.Core);
 
@@ -311,7 +326,29 @@ public sealed class SR2MPClient
         if (!IsCurrentConnection(generation) || !isConnected || !connectionAcknowledged)
             return;
 
-        var silentFor = (Environment.TickCount64 - Interlocked.Read(ref lastHeardFromHost)) / 1000;
+        var lastHeard = Interlocked.Read(ref lastHeardFromHost);
+        var silentFor = (Environment.TickCount64 - lastHeard) / 1000;
+
+        try
+        {
+            CheckHostStalled(generation);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogWarning($"Could not check whether the host still answers: {ex.Message}");
+        }
+
+        // Shown before leaving, so a host that hangs for a while is not a silent freeze of the world.
+        if (silentFor >= HostSilenceAlertSeconds)
+        {
+            MultiplayerUI.ShowConnectionAlert(HostSilentAlert,
+                $"Nothing heard from the host for {{s}} s. Leaving the world at {HostSilenceSeconds} s.", true, 0, lastHeard);
+        }
+        else
+        {
+            MultiplayerUI.ClearConnectionAlert(HostSilentAlert);
+        }
+
         if (silentFor < HostSilenceSeconds)
             return;
 
@@ -321,6 +358,65 @@ public sealed class SR2MPClient
         SrLogger.LogWarning($"Nothing heard from the host for {silentFor} s: their game closed, hung or lost its connection. Leaving the world.");
         DisconnectOnMainThread(generation,
             "Lost the connection to the host (no answer for 30 seconds). You left the world.");
+    }
+
+    // On the resend thread.
+    private void OnHostGaveUp(int generation, int count)
+    {
+        if (!IsCurrentConnection(generation) || !isConnected || !connectionAcknowledged)
+            return;
+
+        // The packets were given up after GiveUpSeconds without an answer.
+        var since = Environment.TickCount64 - GiveUpSeconds * 1000L;
+        if (Interlocked.CompareExchange(ref hostStalledSince, since, 0) != 0)
+            return;
+
+        SrLogger.LogWarning($"The host stopped acknowledging this game's packets ({count} given up); what you do is not reaching the world until it answers again");
+        MultiplayerUI.ShowConnectionAlert(HostStalledAlert,
+            $"The host has not taken your changes for {{s}} s. You get the world again when it answers, or leave at {HostStalledLeaveSeconds} s.",
+            true, 0, since);
+    }
+
+    // On the host silence timer.
+    private void CheckHostStalled(int generation)
+    {
+        var since = Interlocked.Read(ref hostStalledSince);
+        if (since == 0)
+            return;
+
+        var manager = reliabilityManager;
+        var host = serverEndPoint;
+        if (manager == null || host == null)
+            return;
+
+        // An acknowledgement after the give-up: the host is answering again. What this game did in
+        // the meantime is lost, so it takes the host's world again.
+        if (manager.LastAckTicks(host) > since + GiveUpSeconds * 1000L)
+        {
+            Interlocked.Exchange(ref hostStalledSince, 0);
+            SrLogger.LogMessage("The host is answering again; asking it for the world");
+            MultiplayerUI.ShowConnectionAlert(HostStalledAlert, "The host is answering again; getting the world from it.", true, 8);
+            SendPacket(new ResyncRequestPacket());
+            return;
+        }
+
+        var stalledFor = (Environment.TickCount64 - since) / 1000;
+        if (stalledFor >= HostStalledLeaveSeconds)
+        {
+            Interlocked.Exchange(ref hostSilenceTimer, null)?.Dispose();
+            SrLogger.LogWarning($"The host did not acknowledge anything for {stalledFor} s. Leaving the world.");
+            DisconnectOnMainThread(generation,
+                $"Lost the connection to the host: it did not take anything from your game for {stalledFor} seconds. You left the world; join again to get it back.");
+            return;
+        }
+
+        // Something reliable for the host to acknowledge, even when this game has nothing to send.
+        SendPacket(new EmptyPacket
+        {
+            Type = PacketType.Heartbeat,
+            Reliability = PacketReliability.Reliable,
+            Channel = NetworkChannel.Default
+        });
     }
 
     // Leaving a world touches game objects (other players' avatars, actors), which is only allowed
@@ -337,6 +433,9 @@ public sealed class SR2MPClient
             // After leaving: leaving clears the chat.
             if (message != null)
             {
+                // The chat can be closed.
+                MultiplayerUI.ShowConnectionAlert(HostClosedAlert, message, false, 20);
+
                 MultiplayerUI.Instance.RegisterSystemMessage(message,
                     $"SYSTEM_HOST_LOST_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", MultiplayerUI.SystemMessageDisconnect);
             }
@@ -657,6 +756,9 @@ public sealed class SR2MPClient
             connectionTimeoutTimer?.Dispose();
             connectionTimeoutTimer = null;
             Interlocked.Exchange(ref hostSilenceTimer, null)?.Dispose();
+            Interlocked.Exchange(ref hostStalledSince, 0);
+            MultiplayerUI.ClearConnectionAlert(HostSilentAlert);
+            MultiplayerUI.ClearConnectionAlert(HostStalledAlert);
 
             reliabilityManager?.Stop();
 

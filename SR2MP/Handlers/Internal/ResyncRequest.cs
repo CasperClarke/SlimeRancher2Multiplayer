@@ -19,6 +19,12 @@ internal sealed class ResyncRequestHandler : BasePacketHandler<ResyncRequestPack
             return false;
         }
 
+        // Their game asks after its packets were lost for a while; the host may have just sent
+        // it the world for the same reason.
+        var autoResynced = Interlocked.Read(ref clientInfo!.AutoResyncedTicks);
+        if (autoResynced != 0 && Environment.TickCount64 - autoResynced < 60_000)
+            return false;
+
         var resyncManager = Main.Server.ReSyncManager;
 
         if (!resyncManager.CanResync(clientEp))

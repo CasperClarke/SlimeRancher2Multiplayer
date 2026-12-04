@@ -84,6 +84,23 @@ internal sealed class ReliabilityManager
     private readonly object laneLock = new();
     private readonly List<IPEndPoint> emptyLanes = new();
     private readonly List<KeyValuePair<PacketKey, PendingPacket>> finishedPackets = new();
+    private readonly Dictionary<IPEndPoint, int> givenUpThisTick = new();
+
+    // When each endpoint last acknowledged anything (Environment.TickCount64). A player whose game
+    // keeps sending but no longer acknowledges what it is sent is missing the world's changes.
+    private readonly ConcurrentDictionary<IPEndPoint, long> lastAckTicks = new();
+
+    // When a reliable ordered stream started waiting for a packet that has not come. A packet the
+    // sender gave up on never comes, and everything after it in that stream used to wait for good.
+    private readonly ConcurrentDictionary<ChannelKey, long> orderedGapSince = new();
+    private const long OrderedGapTimeoutMs = 30_000;
+
+    /// <summary>
+    /// Raised on the resend thread with how many reliable packets to an endpoint were just given
+    /// up on (never acknowledged). That endpoint is missing what they carried. Handlers must not
+    /// touch the game.
+    /// </summary>
+    public event Action<IPEndPoint, int>? PacketsGivenUp;
 
     private readonly Action<ArraySegment<byte>, IPEndPoint> sendRawCallback;
 
@@ -151,6 +168,8 @@ internal sealed class ReliabilityManager
         sequenceNumbersByChannel.Clear();
         reorderBuffers.Clear();
         reorderLocks.Clear();
+        lastAckTicks.Clear();
+        orderedGapSince.Clear();
 
         SrLogger.LogMessage("ReliabilityManager stopped");
     }
@@ -209,8 +228,15 @@ internal sealed class ReliabilityManager
         return sendNow;
     }
 
+    /// <summary>
+    /// When this endpoint last acknowledged anything, as <see cref="Environment.TickCount64"/>; 0 if never.
+    /// </summary>
+    public long LastAckTicks(IPEndPoint endPoint) => lastAckTicks.TryGetValue(endPoint, out var ticks) ? ticks : 0;
+
     public void HandleAck(IPEndPoint sender, ushort packetId, byte packetType, ushort chunkIndex = AckPacket.WholePacket)
     {
+        lastAckTicks[sender] = Environment.TickCount64;
+
         var key = new PacketKey(packetType, packetId, sender);
 
         if (!pendingPackets.TryGetValue(key, out var packet))
@@ -304,8 +330,20 @@ internal sealed class ReliabilityManager
                 if (sequenceNumber == expectedSequence)
                 {
                     lastProcessedSequence[key] = sequenceNumber;
+
+                    if (processAction == null)
+                    {
+                        DrainReorderBuffer(key, lockObj);
+                        NoteGap(key);
+                        return true;
+                    }
+
+                    // This packet before the ones that were waiting for it. Returning true had the
+                    // caller pass it on only after them.
+                    processAction();
                     DrainReorderBuffer(key, lockObj);
-                    return true;
+                    NoteGap(key);
+                    return false;
                 }
 
                 if (processAction != null)
@@ -326,6 +364,8 @@ internal sealed class ReliabilityManager
                             $"Reorder buffer full, dropping packet: " +
                             $"seq={sequenceNumber}, type={packetType}, channel={channel}");
                     }
+
+                    SkipGapIfLost(key, lockObj, expectedSequence, packetType);
                 }
                 else
                 {
@@ -338,6 +378,50 @@ internal sealed class ReliabilityManager
 
             return false;
         }
+    }
+
+    // Starts or ends the wait of an ordered stream, after it moved on. Under the stream's lock.
+    private void NoteGap(ChannelKey key)
+    {
+        if (reorderBuffers.TryGetValue(key, out var buffer) && buffer.Count > 0)
+            orderedGapSince[key] = Environment.TickCount64;
+        else
+            orderedGapSince.TryRemove(key, out _);
+    }
+
+    // A reliable ordered stream that has waited this long for its next packet will not get it: the
+    // sender gives up on a packet after 20 s without an answer. Carry on from the oldest packet
+    // that did arrive instead of holding everything after it back for good. Under the stream's lock.
+    private void SkipGapIfLost(ChannelKey key, object lockObj, ushort expectedSequence, byte packetType)
+    {
+        var now = Environment.TickCount64;
+        var since = orderedGapSince.GetOrAdd(key, now);
+        if (now - since < OrderedGapTimeoutMs)
+            return;
+
+        if (!reorderBuffers.TryGetValue(key, out var buffer) || buffer.Count == 0)
+            return;
+
+        // The buffered packet that comes first after the gap (sequences wrap around).
+        var first = expectedSequence;
+        var bestDistance = int.MaxValue;
+        foreach (var sequence in buffer.Keys)
+        {
+            var distance = (sequence - expectedSequence + 65536) % 65536;
+            if (distance >= bestDistance)
+                continue;
+
+            bestDistance = distance;
+            first = sequence;
+        }
+
+        SrLogger.LogWarning(
+            $"Packets {expectedSequence} to {PreviousSequence(first)} (type={packetType}) never arrived " +
+            $"after {(now - since) / 1000} s; going on with the {buffer.Count} that came after them.");
+
+        lastProcessedSequence[key] = PreviousSequence(first);
+        DrainReorderBuffer(key, lockObj);
+        NoteGap(key);
     }
 
     // todo: review
@@ -441,13 +525,31 @@ internal sealed class ReliabilityManager
                 }
 
                 // Remove timed out packets
+                givenUpThisTick.Clear();
                 foreach (var entry in finishedPackets)
                 {
-                    pendingPackets.TryRemove(entry);
+                    if (pendingPackets.TryRemove(entry))
+                    {
+                        var destination = entry.Value.Destination;
+                        givenUpThisTick[destination] = givenUpThisTick.GetValueOrDefault(destination) + 1;
+                    }
+
                     entry.Value.Finish();
                 }
 
                 finishedPackets.Clear();
+
+                foreach (var (destination, count) in givenUpThisTick)
+                {
+                    try
+                    {
+                        PacketsGivenUp?.Invoke(destination, count);
+                    }
+                    catch (Exception ex)
+                    {
+                        SrLogger.LogWarning($"A handler for given-up packets failed: {ex.Message}");
+                    }
+                }
 
                 Thread.Sleep(10);
             }
@@ -562,6 +664,9 @@ internal sealed class ReliabilityManager
     private static ushort NextSequence(ushort sequence)
         => sequence == ushort.MaxValue ? (ushort)1 : (ushort)(sequence + 1);
 
+    private static ushort PreviousSequence(ushort sequence)
+        => sequence <= 1 ? ushort.MaxValue : (ushort)(sequence - 1);
+
     /// <summary>
     /// Forgets the sequences kept for this endpoint (only the ones we send with, if asked). A
     /// player who connects again from the same address (through a tunnel or relay) counts from 1.
@@ -592,6 +697,12 @@ internal sealed class ReliabilityManager
         foreach (var key in reorderBuffers.Keys)
             if (key.IsFor(endPoint))
                 reorderBuffers.TryRemove(key, out _);
+
+        foreach (var key in orderedGapSince.Keys)
+            if (key.IsFor(endPoint))
+                orderedGapSince.TryRemove(key, out _);
+
+        lastAckTicks.TryRemove(endPoint, out _);
     }
 
     private static bool IsSequenceNewer(ushort s1, ushort s2)

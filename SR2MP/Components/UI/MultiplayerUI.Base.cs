@@ -60,6 +60,7 @@ internal sealed partial class MultiplayerUI : MonoBehaviour
         previousLayoutHorizontalIndex = 0;
 
         DrawSleepWait();
+        DrawConnectionAlerts();
 
         if (!MenuEUtil.isAnyMenuOpen && !MenuEUtil.isAnyPopUpOpen)
         {
