@@ -16,6 +16,11 @@ internal sealed class NetworkManager
     private ReliabilityManager? reliabilityManager;
     private DatagramBatcher? batcher;
 
+    // Players whose game has sent a batch, so it can unpack them. Until then they get plain
+    // datagrams: a player on an older build then still gets the "different build" message
+    // instead of a join that never finishes.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<IPEndPoint, byte> batchingPeers = new();
+
     public event Action<byte[], int, IPEndPoint>? OnDataReceived;
 
     /// <summary>Reliable packets to a player were given up on. Raised on the resend thread.</summary>
@@ -98,6 +103,9 @@ internal sealed class NetworkManager
 
                     if (receivedBytes > 0)
                     {
+                        if (receiveBuffer[0] == DatagramBatcher.BatchMarker)
+                            batchingPeers.TryAdd((IPEndPoint)remoteEp, 0);
+
                         DatagramBatcher.Unpack(receiveBuffer, receivedBytes, unpackBuffer, (this, (IPEndPoint)remoteEp),
                             static (state, data, length) => state.Item1.OnDataReceived?.Invoke(data, length, state.Item2));
                     }
@@ -189,14 +197,18 @@ internal sealed class NetworkManager
         if (data.Array == null)
             return;
 
-        if (batcher != null)
+        if (batcher != null && batchingPeers.ContainsKey(endPoint))
             batcher.Send(data.Array, data.Offset, data.Count, endPoint);
         else
             udpClient?.Client.SendTo(data.Array, data.Offset, data.Count, SocketFlags.None, endPoint);
     }
 
     public void ForgetEndpoint(IPEndPoint endPoint, bool outgoingOnly = false)
-        => reliabilityManager?.ForgetEndpoint(endPoint, outgoingOnly);
+    {
+        // A player connecting anew from this address may be on another build.
+        batchingPeers.TryRemove(endPoint, out _);
+        reliabilityManager?.ForgetEndpoint(endPoint, outgoingOnly);
+    }
 
     public void HandleAck(IPEndPoint sender, ushort packetId, byte packetType, ushort chunkIndex)
         => reliabilityManager?.HandleAck(sender, packetId, packetType, chunkIndex);
