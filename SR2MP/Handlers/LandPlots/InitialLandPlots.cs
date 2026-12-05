@@ -37,10 +37,18 @@ internal sealed class InitialLandPlotsHandler : BasePacketHandler<InitialLandPlo
                 HandlingPacket = true;
                 var location = model.gameObj.GetComponent<LandPlotLocation>();
                 var landPlotComponent = model.gameObj.GetComponentInChildren<LandPlot>(true);
-                location.Replace(landPlotComponent, GameContext.Instance.LookupDirector._plotPrefabDict[plot.Type]);
 
-                var landPlotComponent2 = model.gameObj.GetComponentInChildren<LandPlot>(true);
-                landPlotComponent2.ApplyUpgrades(plot.Upgrades.Cast<CppCollections.IEnumerable<LandPlot.Upgrade>>(), false);
+                // A plot that already is the host's (every plot, when rejoining the same world) is
+                // left standing. Rebuilding it threw its crop away, and for some trees the game
+                // failed half way through (GameModel.DestroySpawnResourceModel), leaving it broken.
+                if (!landPlotComponent || landPlotComponent.TypeId != plot.Type || !SameUpgrades(model.upgrades, plot.Upgrades))
+                {
+                    location.Replace(landPlotComponent, GameContext.Instance.LookupDirector._plotPrefabDict[plot.Type]);
+
+                    var landPlotComponent2 = model.gameObj.GetComponentInChildren<LandPlot>(true);
+                    landPlotComponent2.ApplyUpgrades(plot.Upgrades.Cast<CppCollections.IEnumerable<LandPlot.Upgrade>>(), false);
+                }
+
                 HandlingPacket = false;
             }
 
@@ -266,6 +274,25 @@ internal sealed class InitialLandPlotsHandler : BasePacketHandler<InitialLandPlo
 
     // A plot in this save at a location the host has no plot for. Not removed: whether this save's
     // own plot should go is the players' choice. Only logged so it shows up when testing.
+    private static bool SameUpgrades(CppCollections.HashSet<LandPlot.Upgrade>? here, CppCollections.HashSet<LandPlot.Upgrade>? host)
+    {
+        var hereCount = here?.Count ?? 0;
+        var hostCount = host?.Count ?? 0;
+        if (hereCount != hostCount)
+            return false;
+
+        if (hostCount == 0)
+            return true;
+
+        foreach (var upgrade in host!)
+        {
+            if (!here!.Contains(upgrade))
+                return false;
+        }
+
+        return true;
+    }
+
     private static void LogPlotsOnlyInThisSave(InitialLandPlotsPacket packet)
     {
         try
