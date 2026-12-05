@@ -32,9 +32,13 @@ internal sealed class InventorySlot : INetObject
     }
 }
 
-/// <summary>A client's vacpack contents, sent to the host whenever they change.</summary>
+/// <summary>
+/// A client's vacpack contents, sent to the host whenever they change (and again every so often).
+/// Revision goes up by one with every change, so the host never keeps an older copy over a newer one.
+/// </summary>
 internal sealed class PlayerInventoryPacket : IPacket
 {
+    public int Revision;
     public List<InventorySlot> Slots = new();
 
     public PacketType Type => PacketType.PlayerInventory;
@@ -42,10 +46,16 @@ internal sealed class PlayerInventoryPacket : IPacket
     public NetworkChannel Channel => NetworkChannel.WorldState;
 
     public void Serialise(PacketWriter writer)
-        => writer.WriteList(Slots, PacketWriterDels.NetObject<InventorySlot>.Writer);
+    {
+        writer.WriteInt(Revision);
+        writer.WriteList(Slots, PacketWriterDels.NetObject<InventorySlot>.Writer);
+    }
 
     public void Deserialise(PacketReader reader)
-        => Slots = reader.ReadList(PacketReaderDels.NetObject<InventorySlot>.Reader) ?? new List<InventorySlot>();
+    {
+        Revision = reader.ReadInt();
+        Slots = reader.ReadList(PacketReaderDels.NetObject<InventorySlot>.Reader) ?? new List<InventorySlot>();
+    }
 }
 
 /// <summary>
@@ -55,6 +65,10 @@ internal sealed class PlayerInventoryPacket : IPacket
 internal sealed class InitialPlayerInventoryPacket : IPacket
 {
     public bool HasData;
+    public int Revision;
+
+    // The host's save, so the joining player can tell which world a copy they kept belongs to.
+    public string SaveKey = string.Empty;
     public List<InventorySlot> Slots = new();
 
     public PacketType Type => PacketType.InitialPlayerInventory;
@@ -64,12 +78,16 @@ internal sealed class InitialPlayerInventoryPacket : IPacket
     public void Serialise(PacketWriter writer)
     {
         writer.WriteBool(HasData);
+        writer.WriteInt(Revision);
+        writer.WriteString(SaveKey);
         writer.WriteList(Slots, PacketWriterDels.NetObject<InventorySlot>.Writer);
     }
 
     public void Deserialise(PacketReader reader)
     {
         HasData = reader.ReadBool();
+        Revision = reader.ReadInt();
+        SaveKey = reader.ReadString() ?? string.Empty;
         Slots = reader.ReadList(PacketReaderDels.NetObject<InventorySlot>.Reader) ?? new List<InventorySlot>();
     }
 }

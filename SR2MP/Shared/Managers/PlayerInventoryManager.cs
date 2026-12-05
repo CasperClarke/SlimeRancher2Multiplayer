@@ -17,10 +17,19 @@ namespace SR2MP.Shared.Managers;
 /// The host writes it to UserData/SR2MP/Inventories/&lt;host save&gt;/&lt;player id&gt;.json and sends it back when
 /// that player joins again. Clients only start sending after the host's copy has been applied,
 /// so the save they joined with can never overwrite it.
+///
+/// Every change gets a higher revision. The joining player also keeps the last vacpack they had in
+/// each host's world (UserData/SR2MP/Inventories/_joined/&lt;host save&gt;.json). When the connection
+/// dropped, what they picked up in the last seconds before it never reached the host, and joining
+/// again put the host's older copy back. Now the newer of the two is kept.
 /// </summary>
 internal static class PlayerInventoryManager
 {
     private const float SendInterval = 2f;
+
+    // Sent again this often even when nothing changed: a copy lost while the connection was down
+    // was otherwise never sent again until the vacpack changed.
+    private const float ResendInterval = 10f;
 
     // Give the rest of the join sync (vacpack upgrades in particular) time to apply first.
     private const float ApplyDelay = 1.5f;
@@ -31,9 +40,22 @@ internal static class PlayerInventoryManager
     private static bool restored;
     private static string? lastSentSignature;
     private static float nextSendTime;
+    private static float nextResendTime;
+    private static int revision;
+    private static string joinedSaveKey = string.Empty;
 
-    // Host state: save -> player id -> slots
-    private static readonly Dictionary<string, Dictionary<string, List<InventorySlot>>> Stored = new();
+    /// <summary>The vacpack a joining player last had in a host's world, kept here between connections.</summary>
+    internal sealed class JoinedCopy
+    {
+        public int Revision { get; set; }
+        public List<InventorySlot> Slots { get; set; } = new();
+    }
+
+    // Host save -> last vacpack this game had there.
+    private static readonly Dictionary<string, JoinedCopy> JoinedCopies = new();
+
+    // Host state: save -> player id -> stored copy
+    private static readonly Dictionary<string, Dictionary<string, JoinedCopy>> Stored = new();
 
     private static Dictionary<string, IdentifiableType>? typesByReferenceId;
 
@@ -45,6 +67,7 @@ internal static class PlayerInventoryManager
         restored = false;
         lastSentSignature = null;
         nextSendTime = 0f;
+        nextResendTime = 0f;
     }
 
     /// <summary>Called every frame by the local player.</summary>
@@ -72,11 +95,23 @@ internal static class PlayerInventoryManager
                 return;
 
             var signature = Signature(slots);
-            if (signature == lastSentSignature)
+            var changed = signature != lastSentSignature;
+
+            if (!changed && UnityEngine.Time.unscaledTime < nextResendTime)
                 return;
 
-            lastSentSignature = signature;
-            Main.SendToAllOrServer(new PlayerInventoryPacket { Slots = slots });
+            if (changed)
+            {
+                // The first send after joining is what was applied on join, not a change.
+                if (lastSentSignature != null)
+                    revision++;
+
+                lastSentSignature = signature;
+                KeepJoinedCopy(slots);
+            }
+
+            nextResendTime = UnityEngine.Time.unscaledTime + ResendInterval;
+            Main.SendToAllOrServer(new PlayerInventoryPacket { Slots = slots, Revision = revision });
         }
         catch (Exception ex)
         {
@@ -93,9 +128,22 @@ internal static class PlayerInventoryManager
         while (UnityEngine.Time.unscaledTime < applyAt)
             yield return null;
 
+        joinedSaveKey = packet.SaveKey ?? string.Empty;
+        revision = packet.HasData ? packet.Revision : 0;
+
         try
         {
-            if (packet.HasData)
+            var kept = LoadJoinedCopy(joinedSaveKey);
+
+            // Newer than the host's: changes made just before the connection dropped never reached it.
+            if (kept != null && kept.Revision > (packet.HasData ? packet.Revision : -1))
+            {
+                ApplyLocalSlots(kept.Slots);
+                revision = kept.Revision;
+                SrLogger.LogMessage(
+                    $"Kept your vacpack from before the connection dropped (revision {kept.Revision}); the host's copy was older ({(packet.HasData ? packet.Revision.ToString() : "none")}).");
+            }
+            else if (packet.HasData)
             {
                 ApplyLocalSlots(packet.Slots);
                 SrLogger.LogMessage("Restored your vacpack from the host.");
@@ -110,8 +158,64 @@ internal static class PlayerInventoryManager
             restored = true;
             lastSentSignature = null;
             nextSendTime = 0f;
+            nextResendTime = 0f;
         }
     }
+
+    private static void KeepJoinedCopy(List<InventorySlot> slots)
+    {
+        if (string.IsNullOrEmpty(joinedSaveKey))
+            return;
+
+        var copy = new JoinedCopy { Revision = revision, Slots = slots };
+        JoinedCopies[joinedSaveKey] = copy;
+
+        // On disk as well, so it survives the game closing or crashing.
+        try
+        {
+            var path = JoinedCopyPath(joinedSaveKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+            var tempPath = path + ".tmp";
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(copy, JsonOptions));
+            File.Move(tempPath, path, true);
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogDebug($"Could not keep a copy of the vacpack: {ex.Message}");
+        }
+    }
+
+    private static JoinedCopy? LoadJoinedCopy(string saveKey)
+    {
+        if (string.IsNullOrEmpty(saveKey))
+            return null;
+
+        if (JoinedCopies.TryGetValue(saveKey, out var cached))
+            return cached;
+
+        try
+        {
+            var path = JoinedCopyPath(saveKey);
+            if (!File.Exists(path))
+                return null;
+
+            var copy = JsonSerializer.Deserialize<JoinedCopy>(File.ReadAllText(path));
+            if (copy?.Slots == null)
+                return null;
+
+            JoinedCopies[saveKey] = copy;
+            return copy;
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogDebug($"Could not read the kept vacpack: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static string JoinedCopyPath(string saveKey)
+        => Path.Combine(MelonEnvironment.UserDataDirectory, "SR2MP", "Inventories", "_joined", Sanitize(saveKey) + ".json");
 
     private static AmmoSlotManager? LocalAmmo =>
         SceneContext.Instance && SceneContext.Instance.PlayerState ? SceneContext.Instance.PlayerState.Ammo : null;
@@ -242,15 +346,16 @@ internal static class PlayerInventoryManager
     /// <summary>Sends a joining player the vacpack stored for them in this save (always sent, so they know when to start syncing).</summary>
     internal static void SendInitial(string playerId, IPEndPoint endPoint)
     {
-        var packet = new InitialPlayerInventoryPacket();
+        var packet = new InitialPlayerInventoryPacket { SaveKey = CurrentSaveKey() };
 
         try
         {
-            var slots = Load(playerId);
-            if (slots != null)
+            var stored = Load(playerId);
+            if (stored != null)
             {
                 packet.HasData = true;
-                packet.Slots = slots;
+                packet.Revision = stored.Revision;
+                packet.Slots = stored.Slots;
             }
         }
         catch (Exception ex)
@@ -261,16 +366,37 @@ internal static class PlayerInventoryManager
         Main.Server.SendToClient(packet, endPoint);
     }
 
-    internal static void Store(string playerId, List<InventorySlot> slots)
+    internal static void Store(string playerId, List<InventorySlot> slots, int slotsRevision)
     {
         if (string.IsNullOrEmpty(playerId))
             return;
 
+        // A copy resent after a newer one already arrived.
+        List<InventorySlot>? previous = null;
+        try
+        {
+            var current = Load(playerId);
+            if (current != null && slotsRevision < current.Revision)
+                return;
+
+            if (current != null && slotsRevision == current.Revision)
+                previous = current.Slots;
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogDebug($"Could not read the stored vacpack for {playerId}: {ex.Message}");
+        }
+
         var save = CurrentSaveKey();
         if (!Stored.TryGetValue(save, out var players))
-            Stored[save] = players = new Dictionary<string, List<InventorySlot>>();
+            Stored[save] = players = new Dictionary<string, JoinedCopy>();
 
-        players[playerId] = slots;
+        var copy = new JoinedCopy { Revision = slotsRevision, Slots = slots };
+        players[playerId] = copy;
+
+        // The periodic resend of an unchanged vacpack: nothing new to write.
+        if (previous != null && Signature(previous) == Signature(slots))
+            return;
 
         try
         {
@@ -278,7 +404,7 @@ internal static class PlayerInventoryManager
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
             var tempPath = path + ".tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(slots, JsonOptions));
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(copy, JsonOptions));
             File.Move(tempPath, path, true);
         }
         catch (Exception ex)
@@ -287,7 +413,7 @@ internal static class PlayerInventoryManager
         }
     }
 
-    private static List<InventorySlot>? Load(string playerId)
+    private static JoinedCopy? Load(string playerId)
     {
         var save = CurrentSaveKey();
         if (Stored.TryGetValue(save, out var players) && players.TryGetValue(playerId, out var cached))
@@ -297,15 +423,28 @@ internal static class PlayerInventoryManager
         if (!File.Exists(path))
             return null;
 
-        var slots = JsonSerializer.Deserialize<List<InventorySlot>>(File.ReadAllText(path));
-        if (slots == null)
+        var json = File.ReadAllText(path);
+        JoinedCopy? copy;
+
+        // Files from before revisions were kept hold just the slots.
+        if (json.TrimStart().StartsWith("["))
+        {
+            var slots = JsonSerializer.Deserialize<List<InventorySlot>>(json);
+            copy = slots == null ? null : new JoinedCopy { Revision = 0, Slots = slots };
+        }
+        else
+        {
+            copy = JsonSerializer.Deserialize<JoinedCopy>(json);
+        }
+
+        if (copy?.Slots == null)
             return null;
 
         if (!Stored.TryGetValue(save, out players))
-            Stored[save] = players = new Dictionary<string, List<InventorySlot>>();
+            Stored[save] = players = new Dictionary<string, JoinedCopy>();
 
-        players[playerId] = slots;
-        return slots;
+        players[playerId] = copy;
+        return copy;
     }
 
     internal static string CurrentSaveKey()

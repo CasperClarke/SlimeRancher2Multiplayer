@@ -14,7 +14,7 @@ internal sealed class PlayerInventoryHandler : BasePacketHandler<PlayerInventory
         if (clientEp == null || !Main.Server.ClientManager.TryGetClient(clientEp, out var client) || client == null)
             return false;
 
-        PlayerInventoryManager.Store(client.PlayerId, packet.Slots);
+        PlayerInventoryManager.Store(client.PlayerId, packet.Slots, packet.Revision);
 
         // Only the host keeps this, nobody else needs it.
         return false;
