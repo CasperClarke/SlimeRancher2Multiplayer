@@ -93,7 +93,7 @@ internal sealed class ReliabilityManager
     // When a reliable ordered stream started waiting for a packet that has not come. A packet the
     // sender gave up on never comes, and everything after it in that stream used to wait for good.
     private readonly ConcurrentDictionary<ChannelKey, long> orderedGapSince = new();
-    private const long OrderedGapTimeoutMs = 30_000;
+    private const long OrderedGapTimeoutMs = (GiveUpSeconds + 10) * 1000L;
 
     /// <summary>
     /// Raised on the resend thread with how many reliable packets to an endpoint were just given
@@ -109,12 +109,24 @@ internal sealed class ReliabilityManager
 
     private static readonly TimeSpan ResendInterval = TimeSpan.FromMilliseconds(500);
 
+    // Once a packet has gone this long without an answer the connection is down for a while (a Wi-Fi
+    // access point switch or re-key went silent for 20-40 s), so it is resent less often. Hundreds of
+    // packets resent twice a second each only added to the pile once it came back.
+    private static readonly TimeSpan SlowResendAfter = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan SlowResendInterval = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>
+    /// Seconds without any acknowledgement after which a reliable packet is given up on. Long enough
+    /// to ride out a Wi-Fi blip: at 20 s, every blip lost the packets and resent the whole world.
+    /// </summary>
+    internal const int GiveUpSeconds = 45;
+
     // A packet is only given up on when the receiver stops acknowledging anything for this long,
     // instead of a fixed time since the first send. Large packets (the initial world data on join)
     // can take a while over slow connections, but they keep making progress.
-    private static readonly TimeSpan NoProgressTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan NoProgressTimeout = TimeSpan.FromSeconds(GiveUpSeconds);
     private static readonly TimeSpan MaxRetryTime = TimeSpan.FromSeconds(120);
-    private const int MaxResendAttempts = 64;
+    private const int MaxResendAttempts = 120;
     private const int MaxReorderBufferSize = 64;
 
     // How many chunks (max ~512 bytes each) may be sent to one destination per resend tick.
@@ -390,7 +402,7 @@ internal sealed class ReliabilityManager
     }
 
     // A reliable ordered stream that has waited this long for its next packet will not get it: the
-    // sender gives up on a packet after 20 s without an answer. Carry on from the oldest packet
+    // sender gives up on a packet after GiveUpSeconds without an answer. Carry on from the oldest packet
     // that did arrive instead of holding everything after it back for good. Under the stream's lock.
     private void SkipGapIfLost(ChannelKey key, object lockObj, ushort expectedSequence, byte packetType)
     {
@@ -496,7 +508,11 @@ internal sealed class ReliabilityManager
 
                         if (!packet.PassInProgress)
                         {
-                            if (now - packet.LastPassEnd <= ResendInterval)
+                            var interval = now - packet.LastProgressTime > SlowResendAfter
+                                ? SlowResendInterval
+                                : ResendInterval;
+
+                            if (now - packet.LastPassEnd <= interval)
                                 continue;
 
                             if (packet.SendCount >= MaxResendAttempts)

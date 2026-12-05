@@ -157,7 +157,7 @@ public sealed class SR2MPServer
 
         // Sent from this timer, not the main thread, so players still hear from the host while it
         // loads a zone. Not sent once this game has been stuck for a long time: its players then
-        // stop hearing from it and leave the world (after 30 s) instead of waiting on a hung host.
+        // stop hearing from it and leave the world (after 60 s) instead of waiting on a hung host.
         try
         {
             if (ClientManager.GetAllClients().Count > 0 && MainThreadDispatcher.SecondsSinceLastFrame < 45)
@@ -180,8 +180,8 @@ public sealed class SR2MPServer
     // world with nothing shown: the host gave up on those packets and their world quietly drifted
     // away from everyone else's. Such a player is now shown in a banner, sent the whole world again
     // once their game answers, and disconnected (with the reason) if it does not answer for long.
-    private const int GiveUpSeconds = 20;
-    private const int StalledDropSeconds = 60;
+    private const int GiveUpSeconds = ReliabilityManager.GiveUpSeconds;
+    private const int StalledDropSeconds = 90;
 
     private static string AlertKey(ClientInfo client) => "player_" + client.PlayerId;
 

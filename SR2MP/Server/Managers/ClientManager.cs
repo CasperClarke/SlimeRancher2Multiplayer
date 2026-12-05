@@ -97,7 +97,7 @@ public sealed class ClientManager
     {
         foreach (var client in GetTimedOutClients())
         {
-            client.RemovalReason ??= "nothing was heard from their game for 30 seconds";
+            client.RemovalReason ??= $"nothing was heard from their game for {ClientInfo.TimeoutSeconds} seconds";
             RemoveClient(client.GetClientInfo());
         }
     }

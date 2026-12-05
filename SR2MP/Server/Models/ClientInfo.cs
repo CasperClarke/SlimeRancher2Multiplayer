@@ -32,7 +32,10 @@ public sealed class ClientInfo
     public void UpdateHeartbeat() => lastHeartbeat = DateTime.UtcNow;
 
     public bool IsTimedOut()
-        => (DateTime.UtcNow - lastHeartbeat).TotalSeconds > 30;
+        => (DateTime.UtcNow - lastHeartbeat).TotalSeconds > TimeoutSeconds;
+
+    // Long enough to ride out a Wi-Fi access point switch or re-key, which went silent for 20-40 s.
+    public const int TimeoutSeconds = 60;
 
     public string GetClientInfo() => EndPoint.Address + ":" + EndPoint.Port;
 }

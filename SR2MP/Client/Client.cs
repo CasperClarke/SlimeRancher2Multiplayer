@@ -37,14 +37,14 @@ public sealed class SR2MPClient
     // hung or lost its connection: this game then leaves the world instead of waiting forever.
     private Timer? hostSilenceTimer;
     private long lastHeardFromHost;
-    private const int HostSilenceSeconds = 30;
+    private const int HostSilenceSeconds = 60;
 
     // The host's packets kept coming, but it stopped acknowledging this game's: everything done here
     // was lost on the way and the worlds drifted apart with nothing shown. Set (TickCount64, when
     // it started) once packets to the host are given up on; cleared when it answers again.
     private long hostStalledSince;
-    private const int GiveUpSeconds = 20;
-    private const int HostStalledLeaveSeconds = 60;
+    private const int GiveUpSeconds = ReliabilityManager.GiveUpSeconds;
+    private const int HostStalledLeaveSeconds = 90;
     private const int HostSilenceAlertSeconds = 10;
     private const string HostSilentAlert = "host_silent";
     private const string HostStalledAlert = "host_stalled";
@@ -365,7 +365,7 @@ public sealed class SR2MPClient
 
         SrLogger.LogWarning($"Nothing heard from the host for {silentFor} s: their game closed, hung or lost its connection. Leaving the world.");
         DisconnectOnMainThread(generation,
-            "Lost the connection to the host (no answer for 30 seconds). You left the world.");
+            $"Lost the connection to the host (no answer for {HostSilenceSeconds} seconds). You left the world.");
     }
 
     // On the resend thread.
@@ -575,7 +575,7 @@ public sealed class SR2MPClient
                     // In the world, a connection reset is one stray "port unreachable" reply (a router
                     // hiccup, or the host's game closing). It used to drop the player on the spot with
                     // nothing shown, and their game carried on alone. Staying is safe: if the host
-                    // really is gone, the silence check leaves after 30 s and says why.
+                    // really is gone, the silence check leaves after 60 s and says why.
                     if (ex.ErrorCode == 10054 && connectionAcknowledged)
                     {
                         var now = Environment.TickCount64;

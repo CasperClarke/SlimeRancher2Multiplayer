@@ -8,10 +8,11 @@ internal static class PacketDeduplication
     // Key format: "PacketType_UniqueId"
     private static readonly ConcurrentDictionary<PacketKey, DateTime> ProcessedPackets = new();
 
-    private static readonly TimeSpan PacketMemoryDuration = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PacketMemoryDuration = TimeSpan.FromSeconds(90);
 
     // Cleanup runs on elapsed time. It used to run every 100 packets, so on a quiet connection
-    // records stayed far longer than the 30 seconds they are meant to.
+    // records stayed far longer than they are meant to. Kept longer than a
+    // reliable packet is resent (ReliabilityManager.GiveUpSeconds), or a late resend was handled twice.
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromSeconds(5);
     private static long lastCleanupTicks;
 
