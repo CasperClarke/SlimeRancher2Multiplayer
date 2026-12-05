@@ -157,6 +157,7 @@ internal enum PacketType : byte
     PinnedRecipe = 168,           // Both Ways                                    Low (on pinning)                      A client's pinned crafting recipe (kept per player on the host, sent back on join)
     RewardClaim = 169,            // Both Ways                                    Low (on completing a reward)          Late-game reward payouts, decided by the host so one completion pays out once
     PediaPopup = 170,             // Both Ways                                    Low (on opening a pod)                A pod's blueprint notification, shown to every player, not just the one who opened it
+    ReservedBatch = 252,          // Both Ways                                    Very High                             First byte of a datagram holding several packets (DatagramBatcher)
     ApiCall = 253,                // Both Ways                                    Variable                              Backing for mod's api packets
     ReservedAcknowledge = 254,    // Both Ways                                    Very High                             For acknowledge packets
     ReservedCompression = 255     // Both Ways                                    Very High                             For packet compression

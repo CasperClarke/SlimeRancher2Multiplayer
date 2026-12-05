@@ -25,6 +25,7 @@ public sealed class SR2MPClient
     private IPEndPoint? serverEndPoint;
     private Thread? receiveThread;
     private ReliabilityManager? reliabilityManager;
+    private DatagramBatcher? batcher;
 
     private volatile bool isConnected;
     private volatile bool isConnecting;
@@ -205,6 +206,11 @@ public sealed class SR2MPClient
             udpClient.Client.SendBufferSize = 512 * 1024;
 
             PlayerId = PlayerIdGenerator.GeneratePersistentPlayerId();
+
+            var sendSocket = udpClient.Client;
+            Interlocked.Exchange(ref batcher, new DatagramBatcher(
+                (data, offset, count, endPoint) => sendSocket.SendTo(data, offset, count, SocketFlags.None, endPoint),
+                "SR2MP client send batcher"))?.Dispose();
 
             reliabilityManager = new ReliabilityManager(SendRaw);
             reliabilityManager.PacketsGivenUp += (_, count) => OnHostGaveUp(generation, count);
@@ -510,6 +516,7 @@ public sealed class SR2MPClient
         try
         {
             reliabilityManager?.Stop();
+            StopBatcher();
             udpClient?.Close();
         }
         catch (Exception ex)
@@ -535,6 +542,7 @@ public sealed class SR2MPClient
         };
 
         var receiveBuffer = ArrayPool<byte>.Shared.Rent(2048);
+        var unpackBuffer = ArrayPool<byte>.Shared.Rent(2048);
 
         try
         {
@@ -553,12 +561,8 @@ public sealed class SR2MPClient
 
                     heardFromHostThisAttempt = true;
 
-                    // Acknowledgements come from the host's network thread even when its game has
-                    // hung, so they don't count as hearing from the host.
-                    if (receiveBuffer[0] != (byte)PacketType.ReservedAcknowledge)
-                        Interlocked.Exchange(ref lastHeardFromHost, Environment.TickCount64);
-
-                    packetManager.HandlePacket(receiveBuffer, receivedBytes, (IPEndPoint)remoteEp);
+                    DatagramBatcher.Unpack(receiveBuffer, receivedBytes, unpackBuffer, (this, (IPEndPoint)remoteEp),
+                        static (state, data, length) => state.Item1.HandleFromHost(data, length, state.Item2));
                     SrLogger.LogPacketSize($"Received {receivedBytes} bytes",
                         $"Received {receivedBytes} bytes from {remoteEp}");
                 }
@@ -627,9 +631,21 @@ public sealed class SR2MPClient
         finally
         {
             ArrayPool<byte>.Shared.Return(receiveBuffer);
+            ArrayPool<byte>.Shared.Return(unpackBuffer);
         }
 
         SrLogger.LogMessage("Client ReceiveLoop ended!");
+    }
+
+    // One datagram from the host (a batch is unpacked first).
+    private void HandleFromHost(byte[] data, int length, IPEndPoint remoteEp)
+    {
+        // Acknowledgements come from the host's network thread even when its game has
+        // hung, so they don't count as hearing from the host.
+        if (data[0] != (byte)PacketType.ReservedAcknowledge)
+            Interlocked.Exchange(ref lastHeardFromHost, Environment.TickCount64);
+
+        packetManager.HandlePacket(data, length, remoteEp);
     }
 
     internal void SendPacket<T>(T packet) where T : IPacket
@@ -701,11 +717,24 @@ public sealed class SR2MPClient
         }
     }
 
-    // Sends raw data without reliability tracking (used for resends)
+    // Sends raw data without reliability tracking (used for resends). Small datagrams are sent
+    // together a moment later.
     private void SendRaw(ArraySegment<byte> data, IPEndPoint endPoint)
     {
-        if (data.Array != null)
+        if (data.Array == null)
+            return;
+
+        var currentBatcher = batcher;
+        if (currentBatcher != null)
+            currentBatcher.Send(data.Array, data.Offset, data.Count, endPoint);
+        else
             udpClient?.Client.SendTo(data.Array, data.Offset, data.Count, SocketFlags.None, endPoint);
+    }
+
+    // Sends what is still queued (e.g. the packet saying this player left) before the socket closes.
+    private void StopBatcher()
+    {
+        Interlocked.Exchange(ref batcher, null)?.Dispose();
     }
 
     // Handle acknowledgement from server, used in client packet manager
@@ -792,6 +821,7 @@ public sealed class SR2MPClient
             MultiplayerUI.ClearConnectionAlert(HostStalledAlert);
 
             reliabilityManager?.Stop();
+            StopBatcher();
 
             udpClient?.Close();
             udpClient = null;

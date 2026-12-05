@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using SR2MP.Packets.Utils;
 using SR2MP.Server.Models;
 using SR2MP.Shared.Managers;
+using SR2MP.Shared.Utils;
 
 namespace SR2MP.Server.Managers;
 
@@ -13,6 +14,7 @@ internal sealed class NetworkManager
     private volatile bool isRunning;
     private Thread? receiveThread;
     private ReliabilityManager? reliabilityManager;
+    private DatagramBatcher? batcher;
 
     public event Action<byte[], int, IPEndPoint>? OnDataReceived;
 
@@ -48,6 +50,11 @@ internal sealed class NetworkManager
             udpClient.Client.SendBufferSize = 512 * 1024;
             udpClient.Client.ReceiveTimeout = 0;
 
+            var socket = udpClient.Client;
+            batcher = new DatagramBatcher(
+                (data, offset, count, endPoint) => socket.SendTo(data, offset, count, SocketFlags.None, endPoint),
+                "SR2MP host send batcher");
+
             reliabilityManager = new ReliabilityManager(SendRaw);
             reliabilityManager.PacketsGivenUp += (endPoint, count) => PacketsGivenUp?.Invoke(endPoint, count);
             reliabilityManager.Start();
@@ -79,6 +86,7 @@ internal sealed class NetworkManager
 
         EndPoint remoteEp = new IPEndPoint(IPAddress.IPv6Any, 0);
         var receiveBuffer = ArrayPool<byte>.Shared.Rent(2048);
+        var unpackBuffer = ArrayPool<byte>.Shared.Rent(2048);
 
         try
         {
@@ -89,7 +97,10 @@ internal sealed class NetworkManager
                     var receivedBytes = udpClient.Client.ReceiveFrom(receiveBuffer, ref remoteEp);
 
                     if (receivedBytes > 0)
-                        OnDataReceived?.Invoke(receiveBuffer, receivedBytes, (IPEndPoint)remoteEp);
+                    {
+                        DatagramBatcher.Unpack(receiveBuffer, receivedBytes, unpackBuffer, (this, (IPEndPoint)remoteEp),
+                            static (state, data, length) => state.Item1.OnDataReceived?.Invoke(data, length, state.Item2));
+                    }
                 }
                 catch (SocketException)
                 {
@@ -105,6 +116,7 @@ internal sealed class NetworkManager
         finally
         {
             ArrayPool<byte>.Shared.Return(receiveBuffer);
+            ArrayPool<byte>.Shared.Return(unpackBuffer);
             SrLogger.LogMessage("Server ReceiveLoop stopped");
         }
     }
@@ -170,10 +182,16 @@ internal sealed class NetworkManager
         }
     }
 
-    // Sends raw data without reliability tracking (used for resends or internally)
+    // Sends raw data without reliability tracking (used for resends or internally). Small datagrams
+    // to the same player are sent together a moment later.
     private void SendRaw(ArraySegment<byte> data, IPEndPoint endPoint)
     {
-        if (data.Array != null)
+        if (data.Array == null)
+            return;
+
+        if (batcher != null)
+            batcher.Send(data.Array, data.Offset, data.Count, endPoint);
+        else
             udpClient?.Client.SendTo(data.Array, data.Offset, data.Count, SocketFlags.None, endPoint);
     }
 
@@ -200,6 +218,9 @@ internal sealed class NetworkManager
         try
         {
             reliabilityManager?.Stop();
+            // Whatever is still queued, e.g. the packet telling players the world closed.
+            batcher?.Dispose();
+            batcher = null;
             udpClient?.Close();
 
             if (receiveThread is { IsAlive: true })
