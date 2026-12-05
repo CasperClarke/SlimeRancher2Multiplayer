@@ -83,8 +83,17 @@ finally {
 if (-not $Notes) { $Notes = (git log -1 --pretty=%s) }
 
 Write-Host "Creating release $tag on $Repository..."
-Invoke-Checked "gh release create" {
-    gh release create $tag $dll --repo $Repository --target $sha --title "Co-op build $build" --notes $Notes
+# Windows PowerShell 5.1 passes quotation marks inside an argument to programs unescaped, which split
+# the notes into several arguments; a file keeps them whole.
+$notesFile = Join-Path ([System.IO.Path]::GetTempPath()) "sr2mp-release-notes-$build.md"
+[System.IO.File]::WriteAllText($notesFile, $Notes, (New-Object System.Text.UTF8Encoding $false))
+try {
+    Invoke-Checked "gh release create" {
+        gh release create $tag $dll --repo $Repository --target $sha --title "Co-op build $build" --notes-file $notesFile
+    }
+}
+finally {
+    Remove-Item $notesFile -ErrorAction SilentlyContinue
 }
 
 if (-not $SkipLocalInstall) {
