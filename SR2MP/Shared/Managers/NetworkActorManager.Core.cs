@@ -169,9 +169,9 @@ internal sealed partial class NetworkActorManager
             var rebuildStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                RebuildActorsForCurrentScene(gameModel!);
+                var counts = RebuildActorsForCurrentScene(gameModel!);
                 SR2MP.Shared.Utils.MainThreadDispatcher.NoteWork("rebuilding the actors of a zone that just loaded", rebuildStarted);
-                SR2MP.Shared.Utils.SceneLoadTrace.Record($"Actors rebuilt ({Actors.Count} known)");
+                SR2MP.Shared.Utils.SceneLoadTrace.Record($"Actors rebuilt ({Actors.Count} known; {counts})");
             }
             catch (Exception ex)
             {
@@ -193,7 +193,7 @@ internal sealed partial class NetworkActorManager
         }
     }
 
-    private void RebuildActorsForCurrentScene(GameModel gameModel)
+    private RebuildCounts RebuildActorsForCurrentScene(GameModel gameModel)
     {
         var scene = SystemContext.Instance.SceneLoader.CurrentSceneGroup;
 
@@ -210,39 +210,43 @@ internal sealed partial class NetworkActorManager
                 models.Add(actorModel);
         }
 
+        // The game has just built an object from its model for every actor of this zone. Those
+        // objects only lack a NetworkActor: the game builds them with InstantiateActorFromModel,
+        // which the spawn patch does not see. Building them again from the same model gave the
+        // same objects at 1-2 ms each, and froze the game for 0.8-1.9 s on every zone load.
+        // So keep them, and only build the actors that have no object (spawned over the network
+        // while this zone was not loaded) and remove the objects that should not be here.
+        var result = new RebuildCounts();
         foreach (var model in models)
         {
             try
             {
                 var obj = model.GetGameObject();
-                if (!obj)
+                var belongsHere = model.sceneGroup == scene
+                                  && model.ident.prefab
+                                  // A ringtail kept by its statue has no object until the statue turns back.
+                                  && model.TryCast<SlimeModel>()?.isStatue != true;
+
+                if (obj)
+                {
+                    if (belongsHere)
+                    {
+                        AttachNetworkActor(model, obj, false);
+                        result.Kept++;
+                        continue;
+                    }
+
+                    // As before: an object of another zone, a statue's slime or an actor without a
+                    // prefab is not rebuilt here.
+                    Object.Destroy(obj);
+                    Actors.Remove(model.actorId.Value);
+                    result.Removed++;
+                    continue;
+                }
+
+                if (!belongsHere)
                     continue;
 
-                Object.Destroy(obj);
-                Actors.Remove(model.actorId.Value);
-            }
-            catch (Exception ex)
-            {
-                SrLogger.LogWarning($"Could not clear actor before rebuilding a zone: {ex.Message}");
-            }
-        }
-
-        var failures = 0;
-        foreach (var model in models)
-        {
-            try
-            {
-                if (!model.ident.prefab)
-                    continue;
-
-                if (model.sceneGroup != scene)
-                    continue;
-
-                // A ringtail kept by its statue has no object until the statue turns back.
-                if (model.TryCast<SlimeModel>()?.isStatue == true)
-                    continue;
-
-                GameObject obj;
                 HandlingPacket = true;
                 try
                 {
@@ -256,33 +260,61 @@ internal sealed partial class NetworkActorManager
                 if (!obj)
                     continue;
 
-                var networkComponent = obj.GetComponent<NetworkActor>();
-                if (!networkComponent)
-                    networkComponent = obj.AddComponent<NetworkActor>();
-
-                networkComponent.previousPosition = model.lastPosition;
-                networkComponent.nextPosition     = model.lastPosition;
-                networkComponent.previousRotation = model.lastRotation;
-                networkComponent.nextRotation     = model.lastRotation;
-
-                Actors[model.actorId.Value] = model;
-
-                if (PendingRadiancy.TryGetValue(model.actorId.Value, out var radiancy))
-                {
-                    var slime = model.TryCast<SlimeModel>();
-                    if (slime == null || ApplyRadiancy(slime, radiancy))
-                        PendingRadiancy.Remove(model.actorId.Value);
-                }
+                AttachNetworkActor(model, obj, true);
+                result.Built++;
             }
             catch (Exception ex)
             {
-                if (failures++ < 5)
+                if (result.Failures++ < 5)
                     SrLogger.LogWarning($"Could not rebuild an actor after a zone load: {ex.Message}");
             }
         }
 
-        if (failures > 5)
-            SrLogger.LogWarning($"{failures} actors could not be rebuilt after the zone load.");
+        if (result.Failures > 5)
+            SrLogger.LogWarning($"{result.Failures} actors could not be rebuilt after the zone load.");
+
+        return result;
+    }
+
+    internal struct RebuildCounts
+    {
+        public int Kept;
+        public int Built;
+        public int Removed;
+        public int Failures;
+
+        public override string ToString()
+            => $"{Kept} kept, {Built} built, {Removed} removed, {Failures} failed";
+    }
+
+    /// <summary>
+    /// Makes an actor's object in the zone that just loaded a networked actor. An object that already
+    /// has a NetworkActor (spawned here or over the network since the load ended) keeps its owner and
+    /// movement state.
+    /// </summary>
+    private void AttachNetworkActor(ActorModel model, GameObject obj, bool justBuilt)
+    {
+        var networkComponent = obj.GetComponent<NetworkActor>();
+        var added = !networkComponent;
+        if (added)
+            networkComponent = obj.AddComponent<NetworkActor>();
+
+        if (added || justBuilt)
+        {
+            networkComponent.previousPosition = model.lastPosition;
+            networkComponent.nextPosition     = model.lastPosition;
+            networkComponent.previousRotation = model.lastRotation;
+            networkComponent.nextRotation     = model.lastRotation;
+        }
+
+        Actors[model.actorId.Value] = model;
+
+        if (PendingRadiancy.TryGetValue(model.actorId.Value, out var radiancy))
+        {
+            var slime = model.TryCast<SlimeModel>();
+            if (slime == null || ApplyRadiancy(slime, radiancy))
+                PendingRadiancy.Remove(model.actorId.Value);
+        }
     }
 
     /// <summary>
