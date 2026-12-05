@@ -62,7 +62,7 @@ internal sealed class DatagramBatcher : IDisposable
                 if (batch != null)
                     FlushBatch(batch, endPoint);
 
-                SendSafely(data, offset, count, endPoint);
+                SendSafely(data, offset, count, endPoint, 1);
                 return;
             }
 
@@ -133,19 +133,20 @@ internal sealed class DatagramBatcher : IDisposable
             return;
 
         if (batch.Count == 1)
-            SendSafely(batch.Buffer, 1 + LengthPrefixBytes, batch.Length - 1 - LengthPrefixBytes, endPoint);
+            SendSafely(batch.Buffer, 1 + LengthPrefixBytes, batch.Length - 1 - LengthPrefixBytes, endPoint, 1);
         else
-            SendSafely(batch.Buffer, 0, batch.Length, endPoint);
+            SendSafely(batch.Buffer, 0, batch.Length, endPoint, batch.Count);
 
         batch.Length = 1;
         batch.Count  = 0;
     }
 
-    private void SendSafely(byte[] data, int offset, int count, IPEndPoint endPoint)
+    private void SendSafely(byte[] data, int offset, int count, IPEndPoint endPoint, int packetsInside)
     {
         try
         {
             sendTo(data, offset, count, endPoint);
+            NetStats.DatagramSent(count, packetsInside);
         }
         catch (ObjectDisposedException)
         {
@@ -153,6 +154,7 @@ internal sealed class DatagramBatcher : IDisposable
         }
         catch (SocketException ex)
         {
+            NetStats.SendFailed();
             var now = Environment.TickCount64;
             if (now - lastErrorLog > 10_000)
             {
@@ -169,8 +171,13 @@ internal sealed class DatagramBatcher : IDisposable
     public static void Unpack<TState>(byte[] received, int length, byte[] scratch, TState state,
         Action<TState, byte[], int> handle)
     {
+        NetStats.DatagramReceived(length);
+
         if (length == 0 || received[0] != BatchMarker)
         {
+            if (length > 0)
+                NetStats.PacketReceived(received[0], length);
+
             handle(state, received, length);
             return;
         }
@@ -189,6 +196,8 @@ internal sealed class DatagramBatcher : IDisposable
 
             System.Buffer.BlockCopy(received, offset, scratch, 0, count);
             offset += count;
+
+            NetStats.PacketReceived(scratch[0], count);
 
             handle(state, scratch, count);
         }

@@ -289,6 +289,8 @@ internal sealed class ReliabilityManager
         if (!pendingPackets.TryRemove(new KeyValuePair<PacketKey, PendingPacket>(key, packet)))
             return;
 
+        NetStats.Acked(DateTime.UtcNow - packet.FirstSendTime, packet.SendCount > 1);
+
         SrLogger.LogPacketSize(
             $"ACK received for packet {packetId} (type={packetType}) " +
             $"after {packet.SendCount} sends, " +
@@ -493,9 +495,11 @@ internal sealed class ReliabilityManager
 
                 StartWaitingPackets(now);
 
+                var pendingCount = 0;
                 foreach (var entry in pendingPackets)
                 {
                     var packet = entry.Value;
+                    pendingCount++;
 
                     lock (packet)
                     {
@@ -528,6 +532,7 @@ internal sealed class ReliabilityManager
                             packet.Cursor = 0;
                             packet.SendCount++;
 
+                            NetStats.Resent(packet.PacketType);
                             var (resent, mostPasses) = resendsToReport.GetValueOrDefault(packet.Destination);
                             resendsToReport[packet.Destination] = (resent + 1, Math.Max(mostPasses, packet.SendCount));
                         }
@@ -548,12 +553,14 @@ internal sealed class ReliabilityManager
                         if (!givenUpTypesThisTick.TryGetValue(destination, out var byType))
                             givenUpTypesThisTick[destination] = byType = new SortedDictionary<byte, int>();
                         byType[entry.Value.PacketType] = byType.GetValueOrDefault(entry.Value.PacketType) + 1;
+                        NetStats.GivenUp(entry.Value.PacketType, 1);
                     }
 
                     entry.Value.Finish();
                 }
 
                 finishedPackets.Clear();
+                NetStats.Pending(pendingCount);
                 ReportGivenUp();
                 ReportResends(now);
 

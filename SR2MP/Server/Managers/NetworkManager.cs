@@ -146,6 +146,8 @@ internal sealed class NetworkManager
             if (packetReliability.HasFlag(PacketReliability.Ordered))
                 sequenceNumber = reliabilityManager?.GetNextSequenceNumber(channel, data[0], endPoint, packetReliability) ?? 0;
 
+            NetStats.PacketSent(data[0], data.Length);
+
             var splitResult = PacketChunkManager.SplitPacket(data, packetReliability, channel, sequenceNumber, endPoint, out var packetId);
 
             // Reliable packets are tracked until acknowledged. The reliability manager sends large ones
@@ -198,9 +200,14 @@ internal sealed class NetworkManager
             return;
 
         if (batcher != null && batchingPeers.ContainsKey(endPoint))
+        {
             batcher.Send(data.Array, data.Offset, data.Count, endPoint);
-        else
-            udpClient?.Client.SendTo(data.Array, data.Offset, data.Count, SocketFlags.None, endPoint);
+        }
+        else if (udpClient != null)
+        {
+            udpClient.Client.SendTo(data.Array, data.Offset, data.Count, SocketFlags.None, endPoint);
+            NetStats.DatagramSent(data.Count, 1);
+        }
     }
 
     public void ForgetEndpoint(IPEndPoint endPoint, bool outgoingOnly = false)

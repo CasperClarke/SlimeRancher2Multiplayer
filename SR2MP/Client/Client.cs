@@ -685,6 +685,7 @@ public sealed class SR2MPClient
             writeAction(writer, state);
             var data = writer.ToSpan();
             SrLogger.LogPacketSize($"Sending {data.Length} bytes to Server...");
+            NetStats.PacketSent(packetType, data.Length);
 
             ushort sequenceNumber = 0;
 
@@ -726,9 +727,14 @@ public sealed class SR2MPClient
 
         var currentBatcher = batcher;
         if (currentBatcher != null)
+        {
             currentBatcher.Send(data.Array, data.Offset, data.Count, endPoint);
-        else
-            udpClient?.Client.SendTo(data.Array, data.Offset, data.Count, SocketFlags.None, endPoint);
+        }
+        else if (udpClient != null)
+        {
+            udpClient.Client.SendTo(data.Array, data.Offset, data.Count, SocketFlags.None, endPoint);
+            NetStats.DatagramSent(data.Count, 1);
+        }
     }
 
     // Sends what is still queued (e.g. the packet saying this player left) before the socket closes.

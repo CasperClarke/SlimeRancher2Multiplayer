@@ -70,6 +70,7 @@ internal sealed class ClientPacketManager
 
         if (receivedCrc != expectedCrc)
         {
+            NetStats.Corrupted();
             SrLogger.LogPacketAcknowledge(
                 $"Corrupted packet dropped: type={packetTypeHeader}" +
                 $"expected=0x{expectedCrc:X4} received=0x{receivedCrc:X4}");
@@ -160,6 +161,7 @@ internal sealed class ClientPacketManager
         if (packetReliability.HasFlag(PacketReliability.Reliable) && PacketDeduplication.IsDuplicate(packetKey))
         {
             PacketReader.Return(reader);
+            NetStats.Duplicate();
             SrLogger.LogPacketSize($"Duplicate packet ignored: {packetType} (packetId={packetId})");
             return;
         }
