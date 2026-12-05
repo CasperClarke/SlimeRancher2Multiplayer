@@ -21,14 +21,16 @@ internal static class OnActorVacced
         if (!networkActor.LocallyOwned && networkActor.RecentlyClaimedByOtherPlayer)
             return;
 
-        Claim(networkActor);
+        Claim(networkActor, "vac capture", "");
     }
 
     /// <summary>
     /// Makes this game the owner of the actor and tells everyone. Returns false if that is not
     /// possible right now (the host's world hasn't loaded yet).
     /// </summary>
-    internal static bool Claim(NetworkActor networkActor)
+    internal static bool Claim(NetworkActor networkActor,
+        [System.Runtime.CompilerServices.CallerFilePath] string callerFile = "",
+        [System.Runtime.CompilerServices.CallerMemberName] string callerMember = "")
     {
         if (!NetworkActorManager.CanSendActorChanges)
             return false;
@@ -47,6 +49,8 @@ internal static class OnActorVacced
             ActorId = actorId,
             OwnerId = LocalID
         });
+        SR2MP.Shared.Utils.OwnershipClaimStats.Count(
+            SR2MP.Shared.Utils.OwnershipClaimStats.Site(callerFile, callerMember), actorId.Value);
 
         return true;
     }
@@ -79,7 +83,7 @@ internal static class OnVacConsume
             if (networkActor.ActorId.Value == 0)
                 return true;
 
-            return OnActorVacced.Claim(networkActor);
+            return OnActorVacced.Claim(networkActor, "vac consume", "");
         }
         catch (Exception exception)
         {
@@ -112,7 +116,7 @@ internal static class OnVacPull
                 if (!networkActor || networkActor.LocallyOwned || networkActor.RecentlyClaimedByOtherPlayer)
                     continue;
 
-                OnActorVacced.Claim(networkActor);
+                OnActorVacced.Claim(networkActor, "vac pull", "");
             }
         }
         catch (Exception exception)
@@ -138,6 +142,6 @@ internal static class OnVacHold
 
         var networkActor = held.GetComponent<NetworkActor>();
         if (networkActor)
-            OnActorVacced.Claim(networkActor);
+            OnActorVacced.Claim(networkActor, "vac hold", "");
     }
 }

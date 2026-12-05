@@ -414,6 +414,18 @@ internal sealed partial class NetworkActorManager
         return result;
     }
     
+    // How much closer than its owner we must be to take an actor from a player who is still simulating
+    // it. Both games see slightly different positions (the other avatar and the actor lag a little),
+    // so without a margin two players at about the same distance could still trade it back and forth.
+    private const float FarOwnerTakeOverMargin = 30f;
+
+    private static float HorizontalDistance(Vector3 a, Vector3 b)
+    {
+        var dx = a.x - b.x;
+        var dz = a.z - b.z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
     internal void TakeOwnershipOfNearby(bool onlyUnownedSlimes = false)
     {
         if (!CanSendActorChanges)
@@ -421,7 +433,8 @@ internal sealed partial class NetworkActorManager
 
         var boundsSize = new Vector3(600, 1250, 600);
         var ownershipBoundsSize = new Vector3(200, 1250, 200);
-        var bounds = new Bounds(SceneContext.Instance.player.transform.position, boundsSize);
+        var localPosition = SceneContext.Instance.player.transform.position;
+        var bounds = new Bounds(localPosition, boundsSize);
 
         foreach (var actor in Actors.Values.ToArray())
         {
@@ -442,8 +455,22 @@ internal sealed partial class NetworkActorManager
 
                 netActor.EnsureOwnerInfo();
 
+                // Not running here (its object is switched off): we would own it without moving it,
+                // and its owner, hearing nothing from us, would take it back a few seconds later.
+                if (!netActor.isActiveAndEnabled)
+                    continue;
+
+                var site = "nearby (zone load)";
+
                 if (!onlyUnownedSlimes)
                 {
+                    // Already ours, and everyone was told: claiming it again only adds a reliable packet
+                    // per actor on every zone load.
+                    if (netActor.LocallyOwned
+                        && KnownOwners.TryGetValue(netActor.ActorId.Value, out var knownOwner)
+                        && knownOwner == LocalID)
+                        continue;
+
                     // Never take an actor from another player who is actively simulating it (they may be carrying it).
                     if (netActor.IsActivelyOwnedByOtherPlayer)
                         continue;
@@ -470,12 +497,27 @@ internal sealed partial class NetworkActorManager
                     // which wiped plorts loaded from the save (they have no owner yet) for everyone.
                     // Taking them over like any other unowned actor is enough.
 
+                    site = !ownerExists ? "nearby (owner gone)"
+                         : !netActor.OwnerRecentlyHeard ? "nearby (owner silent)"
+                         : "nearby (owner far)";
+
                     if (ownerExists
                         && netActor.OwnerRecentlyHeard
                         && PlayerObjects.TryGetValue(ownerId, out var playerObj)
-                        && playerObj
-                        && new Bounds(playerObj.transform.position, ownershipBoundsSize).Contains(actor.lastPosition))
-                        continue;
+                        && playerObj)
+                    {
+                        var ownerPosition = playerObj.transform.position;
+                        if (new Bounds(ownerPosition, ownershipBoundsSize).Contains(actor.lastPosition))
+                            continue;
+
+                        // The owner is a way off but still simulating it. Take it only if we are clearly
+                        // closer. Both games run this every 2 s, so with both players more than 100 m
+                        // from a group of actors, each game took every one of them from the other on
+                        // every pass: about 100 claims a second each way during quiet play.
+                        if (HorizontalDistance(localPosition, actor.lastPosition) + FarOwnerTakeOverMargin
+                            >= HorizontalDistance(ownerPosition, actor.lastPosition))
+                            continue;
+                    }
                 }
 
                 var actorId = netActor.ActorId;
@@ -485,6 +527,7 @@ internal sealed partial class NetworkActorManager
                 var packet = new ActorTransferPacket { ActorId = actorId, OwnerId = LocalID };
                 ApplyOwnership(packet);
                 Main.SendToAllOrServer(packet);
+                SR2MP.Shared.Utils.OwnershipClaimStats.Count(site, actorId.Value);
             }
             catch { /* ignored */ }
         }
@@ -558,6 +601,7 @@ internal sealed partial class NetworkActorManager
                 var packet = new ActorTransferPacket { ActorId = actorId, OwnerId = newOwner };
                 ApplyOwnership(packet);
                 Main.SendToAllOrServer(packet);
+                SR2MP.Shared.Utils.OwnershipClaimStats.Count("assign unowned", actorId.Value);
             }
             catch { /* ignored */ }
         }

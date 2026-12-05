@@ -199,6 +199,7 @@ internal sealed partial class NetworkActorManager
             && string.CompareOrdinal(LocalID, packet.OwnerId) < 0)
         {
             Main.SendToAllOrServer(new ActorTransferPacket { ActorId = packet.ActorId, OwnerId = LocalID });
+            SR2MP.Shared.Utils.OwnershipClaimStats.Count("claim conflict", packet.ActorId.Value);
             return false;
         }
 

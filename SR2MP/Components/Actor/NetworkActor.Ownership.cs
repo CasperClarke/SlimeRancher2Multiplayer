@@ -1,4 +1,5 @@
 using SR2MP.Packets.Actor;
+using SR2MP.Shared.Utils;
 
 namespace SR2MP.Components.Actor;
 
@@ -9,7 +10,9 @@ internal sealed partial class NetworkActor
     /// such as joints and impulses can move it during the current frame, and tells everyone else.
     /// </summary>
     /// <returns>True if the actor is locally owned afterwards.</returns>
-    internal bool ClaimOwnershipNow()
+    internal bool ClaimOwnershipNow(
+        [System.Runtime.CompilerServices.CallerFilePath] string callerFile = "",
+        [System.Runtime.CompilerServices.CallerMemberName] string callerMember = "")
     {
         if (!IsValid || IsDestroyed)
             return false;
@@ -35,6 +38,7 @@ internal sealed partial class NetworkActor
             ActorId = actorId,
             OwnerId = LocalID
         });
+        OwnershipClaimStats.Count(OwnershipClaimStats.Site(callerFile, callerMember), actorId.Value);
 
         return true;
     }
@@ -43,7 +47,9 @@ internal sealed partial class NetworkActor
     /// Claims ownership of the actor a game object belongs to, if it is a networked actor.
     /// </summary>
     /// <returns>True if the object is not a networked actor or is locally owned afterwards.</returns>
-    internal static bool ClaimOwnershipNow(GameObject? gameObject)
+    internal static bool ClaimOwnershipNow(GameObject? gameObject,
+        [System.Runtime.CompilerServices.CallerFilePath] string callerFile = "",
+        [System.Runtime.CompilerServices.CallerMemberName] string callerMember = "")
     {
         if (!gameObject)
             return true;
@@ -52,7 +58,7 @@ internal sealed partial class NetworkActor
         if (!networkActor)
             networkActor = gameObject.GetComponentInParent<NetworkActor>();
 
-        return !networkActor || networkActor.ClaimOwnershipNow();
+        return !networkActor || networkActor.ClaimOwnershipNow(callerFile, callerMember);
     }
 
     /// <summary>

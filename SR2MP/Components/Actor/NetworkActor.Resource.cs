@@ -106,7 +106,10 @@ internal sealed partial class NetworkActor
 
                 // Not before the host's world is loaded: until then our actor ids mean other actors on the host.
                 if (actorId.Value != 0 && SR2MP.Shared.Managers.NetworkActorManager.CanSendActorChanges)
+                {
                     Main.SendToAllOrServer(new ActorTransferPacket { ActorId = actorId, OwnerId = LocalID });
+                    SR2MP.Shared.Utils.OwnershipClaimStats.Count("produce releasing", actorId.Value);
+                }
             }
         }
 

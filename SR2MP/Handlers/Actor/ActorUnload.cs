@@ -43,6 +43,7 @@ internal sealed class ActorUnloadHandler : BasePacketHandler<ActorUnloadPacket>
                 ActorId = packet.ActorId,
                 OwnerId = LocalID
             });
+            SR2MP.Shared.Utils.OwnershipClaimStats.Count("other player unloaded", packet.ActorId.Value);
             return false;
         }
         

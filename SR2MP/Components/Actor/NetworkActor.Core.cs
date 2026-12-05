@@ -64,6 +64,14 @@ internal sealed partial class NetworkActor : MonoBehaviour
     internal void NoteRemoteClaim()
     {
         LastRemoteClaimTime = UnityEngine.Time.time;
+
+        // Their claim is word from the new owner. Without this, an actor whose owner sends no position
+        // updates (it is not running on their side) counted as silent at once, and was taken back
+        // on the next pass.
+        if (ownerSilenceThreshold <= 0f)
+            ResetOwnerValidityTime();
+        else
+            UpdateOwnerValidity();
         remoteClaimLockout = UnityEngine.Random.Range(1.5f, 3f);
     }
 
@@ -291,6 +299,7 @@ internal sealed partial class NetworkActor : MonoBehaviour
                     ActorId = actorId,
                     OwnerId = LocalID
                 });
+                OwnershipClaimStats.Count("woke up here", actorId.Value);
             }
         }
         catch (Exception ex)
