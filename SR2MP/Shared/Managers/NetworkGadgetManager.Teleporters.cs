@@ -319,12 +319,29 @@ internal static partial class NetworkGadgetManager
         return true;
     }
 
+    // FindObjectsOfTypeAll walks every loaded object and asset. Done twice for every link the host
+    // sent on join, it froze the joining game for over a second each time. One scan per frame is enough.
+    private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppArrayBase<GadgetTeleporterNode>? teleporterNodesCache;
+    private static int teleporterNodesCacheFrame = -1;
+
+    private static Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppArrayBase<GadgetTeleporterNode> AllTeleporterNodes()
+    {
+        var frame = UnityEngine.Time.frameCount;
+        if (teleporterNodesCache == null || teleporterNodesCacheFrame != frame)
+        {
+            teleporterNodesCache = Resources.FindObjectsOfTypeAll<GadgetTeleporterNode>();
+            teleporterNodesCacheFrame = frame;
+        }
+
+        return teleporterNodesCache;
+    }
+
     private static void RefreshTeleporterNode(string? nodeId)
     {
         if (nodeId is not { Length: > 0 })
             return;
 
-        foreach (var node in Resources.FindObjectsOfTypeAll<GadgetTeleporterNode>())
+        foreach (var node in AllTeleporterNodes())
         {
             try
             {
