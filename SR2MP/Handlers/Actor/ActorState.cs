@@ -50,6 +50,14 @@ internal sealed class ActorStateHandler : BasePacketHandler<ActorStatePacket>
 
             case ActorUpdateType.Resource when resource != null:
             {
+                // Produce never goes back (ripe to unripe). A state that would do that is an older
+                // update arriving late, after a resend: applying it shrank ripe produce back down.
+                if (NetworkActor.RipenessRank(packet.ResourceState) < NetworkActor.RipenessRank(resource.state))
+                {
+                    SrLogger.LogGarden($"Resource {actorId.Value}: ignored a late {packet.ResourceState} state, it is {resource.state} already");
+                    break;
+                }
+
                 resource.state = packet.ResourceState;
                 
                 if (!NetworkActor.IsResourceFrozen(packet.ResourceProgress))

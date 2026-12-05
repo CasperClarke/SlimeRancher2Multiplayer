@@ -552,6 +552,10 @@ internal sealed partial class NetworkActorManager
             var scale = actorData.Scale > 0f
                 ? actorData.Scale
                 : (state == ResourceCycle.State.UNRIPE ? 0.33f : 1f);
+
+            // Ripe produce is full size, even if the host's own fruit was still growing.
+            if (state != ResourceCycle.State.UNRIPE)
+                scale = Mathf.Max(scale, 1f);
             actor.transform.localScale = cycle._defaultScale * scale;
         }
         

@@ -129,8 +129,22 @@ internal sealed partial class NetworkActor
         if (cycle == null || ratio <= 0f || cycle._defaultScale.x <= 0f)
             return;
 
+        // Ripe and edible produce is full size. The owner can report a smaller size with the ripe
+        // state (its own fruit still growing), and that kept ripe produce small here for good.
+        if (cycle._model != null && cycle._model.state != ResourceCycle.State.UNRIPE)
+            ratio = Mathf.Max(ratio, 1f);
+
         transform.localScale = cycle._defaultScale * ratio;
     }
+
+    /// <summary>Produce only moves forward: unripe, ripe, edible, rotten.</summary>
+    internal static int RipenessRank(ResourceCycle.State state) => state switch
+    {
+        ResourceCycle.State.UNRIPE => 0,
+        ResourceCycle.State.RIPE   => 1,
+        ResourceCycle.State.EDIBLE => 2,
+        _                          => 3
+    };
 
     public void SetResourceState(ResourceCycle.State state, double progress, bool force = false)
     {
