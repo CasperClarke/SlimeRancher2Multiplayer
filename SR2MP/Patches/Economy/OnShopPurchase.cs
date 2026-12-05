@@ -2,6 +2,7 @@ using HarmonyLib;
 using Il2CppMonomiPark.SlimeRancher.DataModel;
 using Il2CppMonomiPark.SlimeRancher.Economy;
 using Il2CppMonomiPark.SlimeRancher.Shop;
+using Il2CppMonomiPark.SlimeRancher.Shop.Runtime;
 using SR2MP.Packets.Economy;
 
 namespace SR2MP.Patches.Economy;
@@ -131,13 +132,15 @@ internal static class ShopPurchaseSync
     }
 }
 
-[HarmonyPatch(typeof(ShopDataModel), nameof(ShopDataModel.TrackItemPurchase))]
+// Don't patch ShopDataModel.TrackItemPurchase instead: it takes two non-blittable structs by
+// reference ("in"), and Il2CppInterop's Harmony trampoline misreads those, which crashed the game
+// outright on every purchase. This caller only takes a class and plain values, so it's safe to patch.
+[HarmonyPatch(typeof(ShopDirector), nameof(ShopDirector.TrackItemPurchased))]
 internal static class OnShopPurchase
 {
-    // The game passes these two by reference ("in"), so the patch has to take them by ref too.
-    public static void Postfix(ref ShopDataCategoryInfo categoryInfo, ref ShopDataItemInfo item, int count)
+    public static void Postfix(ShopRuntimeItem item, int count)
     {
-        if (HandlingPacket || count <= 0)
+        if (HandlingPacket || count <= 0 || item == null)
             return;
 
         if (!Main.Server.IsRunning && !Main.Client.IsConnected)
@@ -145,20 +148,32 @@ internal static class OnShopPurchase
 
         try
         {
-            var categoryId = categoryInfo.Category?.AssetGuid;
-            var itemId = item.UniqueId.Id;
+            var category = item.OwningCategory;
+            var categoryId = category?.DescriptionAsset?.AssetGuid;
+            var itemId = item.UniqueId?.Id;
 
-            if (string.IsNullOrEmpty(categoryId) || string.IsNullOrEmpty(itemId))
+            if (category == null || string.IsNullOrEmpty(categoryId) || string.IsNullOrEmpty(itemId))
+            {
+                SrLogger.LogWarning($"Shop purchase not shared: couldn't identify it (category '{categoryId}', item '{itemId}').");
                 return;
+            }
+
+            // Use the seed the game just recorded the purchase under, so the other side resets the same way.
+            var seed = category.LastSeedUsed;
+            var sets = ShopPurchaseSync.Model?._shopPurchasesByCategory;
+            if (sets != null && sets.TryGetValue(categoryId, out var set) && set != null)
+                seed = set.Seed;
 
             Main.SendToAllOrServer(new ShopPurchasePacket
             {
                 CategoryId = categoryId!,
-                Seed = categoryInfo.Seed,
+                Seed = seed,
                 ItemId = itemId!,
                 UnlockType = (int)item.UnlockType,
                 Count = count
             });
+
+            SrLogger.LogMessage($"Shop purchase shared: {count}x {itemId}.");
         }
         catch (Exception ex)
         {

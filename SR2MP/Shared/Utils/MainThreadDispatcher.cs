@@ -307,7 +307,7 @@ internal sealed class MainThreadDispatcher : MonoBehaviour
         SR2MP.Shared.Managers.NetworkActorManager.RunDeferredWorldChanges();
         NoteWork(deferredWork, deferredStarted);
 
-        const string tickWork = "sending ranch and feeder updates";
+        const string tickWork = "sending ranch, feeder and drone resource updates";
         var tickStarted = Stopwatch.GetTimestamp();
         SetWork(WorkLabel, tickWork);
 
@@ -339,6 +339,16 @@ internal sealed class MainThreadDispatcher : MonoBehaviour
         catch (Exception ex)
         {
             SrLogger.LogError($"Error sending feeder schedules: {ex}");
+        }
+
+        // Explorer-drone resource spots that changed here
+        try
+        {
+            SR2MP.Shared.Managers.NetworkDroneManager.TickResources();
+        }
+        catch (Exception ex)
+        {
+            SrLogger.LogError($"Error sending drone resource spots: {ex}");
         }
 
         NoteWork(tickWork, tickStarted);

@@ -20,7 +20,12 @@ internal sealed class DroneResourceUpdateHandler : BasePacketHandler<DroneResour
                 return true;
 
             var data = NetworkDroneManager.ToResourceData(packet.Entry);
-            store.UpdateResourceData(packet.Index, ref data);
+            // Calling this from here is fine; only a Harmony patch on it crashes (see TickResources).
+            var appliedIndex = store.UpdateResourceData(packet.Index, ref data);
+
+            NetworkDroneManager.NoteResourceApplied(packet.Scene, store, packet.Index);
+            if (appliedIndex != packet.Index)
+                NetworkDroneManager.NoteResourceApplied(packet.Scene, store, appliedIndex);
         }
         finally
         {
