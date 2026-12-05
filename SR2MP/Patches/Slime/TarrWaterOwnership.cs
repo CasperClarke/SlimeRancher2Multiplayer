@@ -13,9 +13,10 @@ namespace SR2MP.Patches.Slime;
 /// </summary>
 internal static class TarrWaterOwnership
 {
-    /// <summary>Makes this game the owner of the slime a component belongs to, unless another player
-    /// just grabbed it (they are vacuuming or holding it, so it is leaving anyway).</summary>
-    internal static void TakeOver(Component component)
+    /// <summary>Makes this game the owner of the slime a component belongs to. A water hit leaves a
+    /// slime another player just grabbed to them (they are vacuuming or holding it). A death does not:
+    /// the game only tries it once, so a death blocked here left that Tarr unkillable on this game.</summary>
+    internal static void TakeOver(Component component, bool dying = false)
     {
         if (!OwnerGate.InMultiplayer || HandlingPacket || !component)
             return;
@@ -23,11 +24,14 @@ internal static class TarrWaterOwnership
         try
         {
             var networkActor = component.GetComponentInParent<NetworkActor>();
-            if (!networkActor || networkActor.LocallyOwned || !networkActor.isSlime
-                || networkActor.RecentlyClaimedByOtherPlayer)
+            if (!networkActor || networkActor.LocallyOwned || !networkActor.isSlime)
                 return;
 
-            OwnerGate.Claim(networkActor);
+            if (!dying && networkActor.RecentlyClaimedByOtherPlayer)
+                return;
+
+            if (!OwnerGate.Claim(networkActor) && dying)
+                SrLogger.LogWarning($"A Tarr ({networkActor.ActorId.Value}) died here but could not be taken over, so it lives on (owner '{networkActor.CurrentOwnerId}').");
         }
         catch (Exception ex)
         {
@@ -56,7 +60,7 @@ internal static class TarrTimedDeathOwnership
     public static void Prefix(DestroyActorAfterTime __instance)
     {
         if (__instance && __instance.GetComponent<TarrSterilizeOnWater>())
-            TarrWaterOwnership.TakeOver(__instance);
+            TarrWaterOwnership.TakeOver(__instance, dying: true);
     }
 }
 
@@ -64,5 +68,5 @@ internal static class TarrTimedDeathOwnership
 [HarmonyPatch(typeof(DestroyOnWater), nameof(DestroyOnWater.DestroyWithFX))]
 internal static class DestroyOnWaterOwnership
 {
-    public static void Prefix(DestroyOnWater __instance) => TarrWaterOwnership.TakeOver(__instance);
+    public static void Prefix(DestroyOnWater __instance) => TarrWaterOwnership.TakeOver(__instance, dying: true);
 }
