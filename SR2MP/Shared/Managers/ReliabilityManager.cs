@@ -86,6 +86,13 @@ internal sealed class ReliabilityManager
     private readonly List<KeyValuePair<PacketKey, PendingPacket>> finishedPackets = new();
     private readonly Dictionary<IPEndPoint, int> givenUpThisTick = new();
 
+    // Resends and give-ups are summed and logged as one line per player. One line per packet came
+    // to over 200 lines a second while the connection was down.
+    private readonly Dictionary<IPEndPoint, SortedDictionary<byte, int>> givenUpTypesThisTick = new();
+    private readonly Dictionary<IPEndPoint, (int Packets, int MostPasses)> resendsToReport = new();
+    private DateTime lastResendReport = DateTime.MinValue;
+    private static readonly TimeSpan ResendReportInterval = TimeSpan.FromSeconds(5);
+
     // When each endpoint last acknowledged anything (Environment.TickCount64). A player whose game
     // keeps sending but no longer acknowledges what it is sent is missing the world's changes.
     private readonly ConcurrentDictionary<IPEndPoint, long> lastAckTicks = new();
@@ -498,10 +505,6 @@ internal sealed class ReliabilityManager
                         if (now - packet.LastProgressTime > NoProgressTimeout
                             || now - packet.FirstSendTime > MaxRetryTime)
                         {
-                            SrLogger.LogWarning(
-                                $"Reliable packet {packet.PacketId} (type={packet.PacketType}) to {packet.Destination} " +
-                                $"was given up after {packet.SendCount} send passes " +
-                                $"({packet.AckedCount}/{packet.ChunkAcked.Length} chunks acknowledged)");
                             finishedPackets.Add(entry);
                             continue;
                         }
@@ -517,9 +520,6 @@ internal sealed class ReliabilityManager
 
                             if (packet.SendCount >= MaxResendAttempts)
                             {
-                                SrLogger.LogWarning(
-                                    $"Reliable packet {packet.PacketId} (type={packet.PacketType}) " +
-                                    $"was given up after {packet.SendCount} send passes");
                                 finishedPackets.Add(entry);
                                 continue;
                             }
@@ -528,12 +528,8 @@ internal sealed class ReliabilityManager
                             packet.Cursor = 0;
                             packet.SendCount++;
 
-                            if (packet.SendCount % 10 == 0)
-                            {
-                                SrLogger.LogPacketAcknowledge(
-                                    $"Resending packet {packet.PacketId} " +
-                                    $"(type={packet.PacketType}) attempt #{packet.SendCount}");
-                            }
+                            var (resent, mostPasses) = resendsToReport.GetValueOrDefault(packet.Destination);
+                            resendsToReport[packet.Destination] = (resent + 1, Math.Max(mostPasses, packet.SendCount));
                         }
 
                         SendPacedChunks(packet, now);
@@ -548,12 +544,18 @@ internal sealed class ReliabilityManager
                     {
                         var destination = entry.Value.Destination;
                         givenUpThisTick[destination] = givenUpThisTick.GetValueOrDefault(destination) + 1;
+
+                        if (!givenUpTypesThisTick.TryGetValue(destination, out var byType))
+                            givenUpTypesThisTick[destination] = byType = new SortedDictionary<byte, int>();
+                        byType[entry.Value.PacketType] = byType.GetValueOrDefault(entry.Value.PacketType) + 1;
                     }
 
                     entry.Value.Finish();
                 }
 
                 finishedPackets.Clear();
+                ReportGivenUp();
+                ReportResends(now);
 
                 foreach (var (destination, count) in givenUpThisTick)
                 {
@@ -575,6 +577,41 @@ internal sealed class ReliabilityManager
                 Thread.Sleep(10);
             }
         }
+    }
+
+    private void ReportGivenUp()
+    {
+        if (givenUpTypesThisTick.Count == 0)
+            return;
+
+        foreach (var (destination, byType) in givenUpTypesThisTick)
+        {
+            var total = 0;
+            foreach (var count in byType.Values)
+                total += count;
+
+            var types = string.Join(", ", byType.Select(pair => $"type {pair.Key} x{pair.Value}"));
+            SrLogger.LogWarning($"Gave up on {total} reliable packets to {destination} ({types})");
+        }
+
+        givenUpTypesThisTick.Clear();
+    }
+
+    private void ReportResends(DateTime now)
+    {
+        if (resendsToReport.Count == 0 || now - lastResendReport < ResendReportInterval)
+            return;
+
+        lastResendReport = now;
+
+        foreach (var (destination, (packets, mostPasses)) in resendsToReport)
+        {
+            SrLogger.LogPacketAcknowledge(
+                $"Resent {packets} times to {destination} in the last {ResendReportInterval.TotalSeconds:0} s " +
+                $"(most send passes on one packet: {mostPasses})");
+        }
+
+        resendsToReport.Clear();
     }
 
     // Starts sending the packets that were waiting for an earlier packet to the same destination,
