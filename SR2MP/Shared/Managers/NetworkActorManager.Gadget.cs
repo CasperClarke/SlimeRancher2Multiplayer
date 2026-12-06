@@ -38,6 +38,7 @@ internal sealed partial class NetworkActorManager
 
         NetworkGadgetManager.EnsureGadgetLinked(model);
         NetworkGadgetManager.CheckPendingGadgetLink(model);
+        NetworkGadgetManager.MarkUnpairedDepotPrimary(model);
 
         identModel = model.TryCast<IdentifiableModel>();
         return true;
@@ -89,6 +90,7 @@ internal sealed partial class NetworkActorManager
 
         NetworkGadgetManager.EnsureGadgetLinked(model);
         NetworkGadgetManager.CheckPendingGadgetLink(model);
+        NetworkGadgetManager.MarkUnpairedDepotPrimary(model);
 
         return true;
     }
@@ -247,7 +249,10 @@ internal sealed partial class NetworkActorManager
         var gadgetModel = NetworkGadgetManager.CreateNetworkGadget(type, actorId, scene, position, rotation, out _, model =>
         {
             if (model.TryCast<WarpDepotModel>(out var depotModel))
+            {
                 depotModel.ammo = actorData.Ammo.ToGameAmmo()._ammoModel;
+                depotModel.isPrimary = actorData.IsPrimary;
+            }
             else if (model.TryCast<LinkedCannonModel>(out var cannonModel))
                 cannonModel.Ammo = actorData.Ammo.ToGameAmmo()._ammoModel;
         });
@@ -259,6 +264,9 @@ internal sealed partial class NetworkActorManager
 
         gadgetModel.waitForChargeupTime = actorData.ChargeupTime;
         NetworkGadgetManager.ReSetChargeup(gadgetModel, actorData.ChargeupTime);
+
+        NetworkGadgetManager.EnsureGadgetLinked(gadgetModel);
+        NetworkGadgetManager.CheckPendingGadgetLink(gadgetModel);
 
         return true;
     }

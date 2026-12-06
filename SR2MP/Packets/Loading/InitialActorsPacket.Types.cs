@@ -239,6 +239,10 @@ internal partial class InitialActorsPacket
     internal sealed class LinkedAmmoGadget : LinkedGadget
     {
         public NetworkAmmo Ammo;
+
+        // Warp depots: whether this is the first of its pair. The game expects the one still waiting for
+        // its partner to be primary, and cannot save it otherwise.
+        public bool IsPrimary;
         
         protected override ActorType Type => ActorType.LinkedGadgetWithAmmo;
         
@@ -246,12 +250,14 @@ internal partial class InitialActorsPacket
         {
             base.Serialise(writer);
             writer.WriteNetObject(Ammo);
+            writer.WriteBool(IsPrimary);
         }
         
         public override void Deserialise(PacketReader reader)
         {
             base.Deserialise(reader);
             Ammo = reader.ReadNetObject<NetworkAmmo>();
+            IsPrimary = reader.ReadBool();
         }
     }
     

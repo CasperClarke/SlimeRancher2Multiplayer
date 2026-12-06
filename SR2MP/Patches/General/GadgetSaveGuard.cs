@@ -94,7 +94,11 @@ internal static class GadgetSaveGuard
         }
 
         if (model.TryCast<WarpDepotModel>(out var depot))
+        {
             Add(text, "depot ammo", () => depot.ammo == null ? "NULL" : "set");
+            Add(text, "primary", () => depot.isPrimary.ToString());
+            Add(text, "linked to", () => depot.linkedModel == null ? "NULL" : depot.linkedModel.actorId.Value.ToString());
+        }
         else if (model.TryCast<LinkedCannonModel>(out var cannon))
             Add(text, "cannon ammo", () => cannon.Ammo == null ? "NULL" : "set");
 

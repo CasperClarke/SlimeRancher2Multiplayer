@@ -181,14 +181,13 @@ internal sealed partial class NetworkActorManager
         if (gadget.TryCast<DroneStationGadgetModel>(out _))
             return CreateInitialDroneStation(gadget.Cast<DroneStationGadgetModel>());
 
+        // Depots and cannons send their contents whether or not their partner is placed yet.
+        if (NetworkGadgetManager.GetAmmoFromGadget(gadget) != null)
+            return CreateInitialAmmoGadget(gadget);
+
         // Teleporters are synced differently
         if (!gadget.TryCast<TeleporterGadgetModel>(out _) && NetworkGadgetManager.ResolveLinkedGadget(gadget) != null)
-        {
-            if (NetworkGadgetManager.GetAmmoFromGadget(gadget) != null)
-                return CreateInitialAmmoGadget(gadget);
-
             return CreateInitialLinkedGadget(gadget);
-        }
 
         return CreateInitialGadgetBase(gadget);
     }
@@ -245,8 +244,10 @@ internal sealed partial class NetworkActorManager
             Position = model.lastPosition,
             Rotation = model.GetRot(),
             Scene = NetworkSceneManager.GetPersistentID(model.sceneGroup),
-            LinkedActorId = NetworkGadgetManager.ResolveLinkedGadget(model)!.actorId.Value,
+            // 0: the partner is not placed yet.
+            LinkedActorId = NetworkGadgetManager.ResolveLinkedGadget(model)?.actorId.Value ?? 0,
             Ammo = new NetworkAmmo { AmmoSlots = ammoSlots },
+            IsPrimary = model.TryCast<WarpDepotModel>(out var depot) && depot.isPrimary,
             ChargeupTime = model.waitForChargeupTime
         };
     }
