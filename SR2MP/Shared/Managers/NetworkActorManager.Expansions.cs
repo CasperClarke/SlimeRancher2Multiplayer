@@ -52,7 +52,7 @@ internal sealed partial class NetworkActorManager
             packet.Sleeping = slimeModel.isSleeping;
             packet.FirstAppearance = slimeModel.firstAppearanceSaveSet;
             packet.SecondAppearance = slimeModel.secondAppearanceSaveSet;
-            packet.Radiancy = (byte)ActorAppearanceType.Default;
+            packet.Radiancy = (byte)RadiancyOf(slimeModel);
         }
 
         Main.SendToAllOrServer(packet);
@@ -76,37 +76,80 @@ internal sealed partial class NetworkActorManager
         Main.Server.SendToClient(packet, clientEndPoint);
     }
     
+    /// <summary>
+    /// Which of a slime type's radiant looks the model says it has: the game keeps that as the
+    /// radiant base type (the slime itself, or for a largo the one of its two parts that glows),
+    /// and that is what goes into the save.
+    /// </summary>
+    internal static ActorAppearanceType RadiancyOf(SlimeModel? slime)
+    {
+        if (slime == null) return ActorAppearanceType.Default;
+
+        var radiantBase = slime.RadiantBaseType;
+        if (!radiantBase) return ActorAppearanceType.Default;
+
+        var def = slime.ident ? slime.ident.TryCast<SlimeDefinition>() : null;
+        if (!def || !def!.IsLargo) return ActorAppearanceType.BaseRadiant;
+
+        var parts = def.BaseSlimes;
+        if (parts != null && parts.Length > 1 && parts[1] == radiantBase)
+            return ActorAppearanceType.LargoRadiant1;
+
+        return ActorAppearanceType.LargoRadiant0;
+    }
+
+    /// <summary>
+    /// Puts the radiant flag on the model itself, so the game saves it. Works whether or not the
+    /// slime's object exists here; a look only put on the object (or only remembered by this mod)
+    /// is gone after the world is loaded again.
+    /// </summary>
+    internal static bool MarkModelRadiant(SlimeModel? slime, ActorAppearanceType radiancy)
+    {
+        if (slime == null || radiancy == ActorAppearanceType.Default) return false;
+
+        var def = slime.ident ? slime.ident.TryCast<SlimeDefinition>() : null;
+        if (!def) return false;
+
+        SlimeDefinition? radiantBase = def;
+        if (def!.IsLargo)
+        {
+            var parts = def.BaseSlimes;
+            var index = radiancy == ActorAppearanceType.LargoRadiant1 ? 1 : 0;
+            radiantBase = parts != null && parts.Length > index ? parts[index] : null;
+        }
+
+        if (!radiantBase) return false;
+
+        if (slime.RadiantBaseType != radiantBase)
+            slime.RadiantBaseType = radiantBase;
+
+        return true;
+    }
+
     internal static bool ApplyRadiancy(SlimeModel slime, ActorAppearanceType radiancy = ActorAppearanceType.Default)
     {
         if (slime == null) return false;
-        
+
+        if (radiancy == ActorAppearanceType.Default)
+            radiancy = RadiancyOf(slime);
+        else
+            MarkModelRadiant(slime, radiancy);
+
         var gameObj = slime.GetGameObject();
         if (!gameObj) return false;
-        
+
         var applicator = gameObj.GetComponent<SlimeAppearanceApplicator>();
         if (!applicator) return false;
-        
+
         var def = gameObj.GetComponent<Identifiable>().identType.TryCast<SlimeDefinition>();
         if (!def) return false;
-        
-        if (radiancy == ActorAppearanceType.Default && slime.IsRadiant)
-        {
-            if (def!.RadiantBase && def.RadiantBase.AppearType == SlimeAppearance.AppearanceType.RADIANT_BASE)
-                radiancy = ActorAppearanceType.BaseRadiant;
-            else if (def.RadiantLargo0 &&
-                     def.RadiantLargo0.AppearType == SlimeAppearance.AppearanceType.RADIANT_LARGO_0)
-                radiancy = ActorAppearanceType.LargoRadiant0;
-            else if (def.RadiantLargo1 &&
-                     def.RadiantLargo1.AppearType == SlimeAppearance.AppearanceType.RADIANT_LARGO_1)
-                radiancy = ActorAppearanceType.LargoRadiant1;
-        }
-        
+
         var newAppearance = radiancy switch
         {
             ActorAppearanceType.BaseRadiant => def!.RadiantBase,
             ActorAppearanceType.LargoRadiant0 => def!.RadiantLargo0,
             ActorAppearanceType.LargoRadiant1 => def!.RadiantLargo1,
-            _ => applicator.Appearance
+            _ => null
         };
         
         if (!newAppearance) return false;
@@ -115,7 +158,13 @@ internal sealed partial class NetworkActorManager
         if (slimeRadiant)
         {
             slimeRadiant.SetRadiant();
+            // SetRadiant picks a base for itself; for a largo that may be the other part.
+            MarkModelRadiant(slime, radiancy);
             slimeRadiant.SetRadiantAppearance();
+        }
+        else
+        {
+            MarkModelRadiant(slime, radiancy);
         }
         
         slime.GetAmmoMetadata().Radiant = true;

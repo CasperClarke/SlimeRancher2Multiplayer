@@ -73,6 +73,11 @@ internal sealed partial class NetworkActorManager
             && PendingRadiancy.TryGetValue(model.actorId.Value, out var pending))
             radiancy = pending;
 
+        // A slime in a zone that isn't loaded here has no object to look at; the saved model still
+        // says whether it glows.
+        if (radiancy == ActorAppearanceType.Default)
+            radiancy = RadiancyOf(model);
+
         return new InitialActorsPacket.Slime
         {
             ActorId = model.actorId.Value,

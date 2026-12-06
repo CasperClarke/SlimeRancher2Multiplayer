@@ -77,6 +77,9 @@ internal static class OnActorSpawn
                 }
             }
 
+            if (radiancy == ActorAppearanceType.Default)
+                radiancy = NetworkActorManager.RadiancyOf(slimeModel);
+
             packet.FirstAppearance = firstSet;
             packet.SecondAppearance = secondSet;
             packet.Radiancy = (byte)radiancy;

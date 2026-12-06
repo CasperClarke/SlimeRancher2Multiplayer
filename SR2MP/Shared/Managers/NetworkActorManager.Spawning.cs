@@ -243,7 +243,11 @@ internal sealed partial class NetworkActorManager
         slime.isSleeping = actorData.Sleeping;
         slime.firstAppearanceSaveSet = actorData.FirstAppearance;
         slime.secondAppearanceSaveSet = actorData.SecondAppearance;
-        
+
+        // On the model, not only the object: that is what the save keeps.
+        if (actorData.Radiancy != (int)ActorAppearanceType.Default)
+            MarkModelRadiant(slime, (ActorAppearanceType)actorData.Radiancy);
+
         GameState.identifiables[actorId] = model;
         if (GameState.identifiablesByIdent.TryGetValue(type, out var actors))
         {
