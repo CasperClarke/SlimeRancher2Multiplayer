@@ -295,6 +295,7 @@ internal partial class NetworkPlayer : MonoBehaviour
 
                 if (animator.runtimeAnimatorController != null)
                 {
+                    CaptureHeldArmPose();
                     hasAnimationController = true;
                     animator.runtimeAnimatorController =
                         Instantiate(playerAnimatorController);
